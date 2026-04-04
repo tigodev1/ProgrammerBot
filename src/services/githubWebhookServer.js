@@ -1,0 +1,134 @@
+const crypto = require('node:crypto');
+const express = require('express');
+const { runPrUpdateSync } = require('./prUpdateService');
+const { getGithubConfig } = require('./githubService');
+
+let serverStarted = false;
+
+function getWebhookConfig() {
+  const enabled = String(process.env.GITHUB_WEBHOOK_ENABLED || 'false').trim().toLowerCase() === 'true';
+  const port = Number.parseInt(process.env.GITHUB_WEBHOOK_PORT || '8787', 10);
+  const path = (process.env.GITHUB_WEBHOOK_PATH || '/github/webhook').trim() || '/github/webhook';
+  const secret = (process.env.GITHUB_WEBHOOK_SECRET || '').trim();
+
+  return {
+    enabled,
+    port: Number.isFinite(port) ? port : 8787,
+    path: path.startsWith('/') ? path : `/${path}`,
+    secret
+  };
+}
+
+function safeCompare(a, b) {
+  const left = Buffer.from(String(a || ''), 'utf8');
+  const right = Buffer.from(String(b || ''), 'utf8');
+  if (left.length !== right.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(left, right);
+}
+
+function verifySignature(secret, rawBody, signature) {
+  if (!secret) {
+    return false;
+  }
+
+  const digest = `sha256=${crypto.createHmac('sha256', secret).update(rawBody).digest('hex')}`;
+  return safeCompare(digest, signature);
+}
+
+function shouldTriggerSync(eventName) {
+  return [
+    'push',
+    'pull_request',
+    'issues',
+    'issue_comment',
+    'pull_request_review',
+    'pull_request_review_comment'
+  ].includes(eventName);
+}
+
+async function triggerSync(client, reason) {
+  try {
+    await runPrUpdateSync(client, { seedOnly: false });
+    console.log(`Webhook sync completed for event: ${reason}`);
+  } catch (error) {
+    console.error(`Webhook sync failed for event ${reason}:`, error);
+  }
+}
+
+function startGithubWebhookServer(client) {
+  if (serverStarted) {
+    return;
+  }
+
+  const webhook = getWebhookConfig();
+  if (!webhook.enabled) {
+    console.log('GitHub webhook server disabled. Set GITHUB_WEBHOOK_ENABLED=true to enable.');
+    return;
+  }
+
+  if (!webhook.secret) {
+    console.error('GitHub webhook server not started: GITHUB_WEBHOOK_SECRET is missing.');
+    return;
+  }
+
+  const github = getGithubConfig();
+  const app = express();
+  app.use(express.raw({ type: 'application/json', limit: '1mb' }));
+
+  app.post(webhook.path, (req, res) => {
+    const signature = req.get('x-hub-signature-256') || '';
+    if (!verifySignature(webhook.secret, req.body, signature)) {
+      return res.status(401).send('invalid signature');
+    }
+
+    const eventName = req.get('x-github-event') || 'unknown';
+    let payload;
+
+    try {
+      payload = JSON.parse(req.body.toString('utf8'));
+    } catch {
+      return res.status(400).send('invalid payload');
+    }
+
+    if (eventName === 'ping') {
+      return res.status(200).send('pong');
+    }
+
+    if (payload.repository?.full_name) {
+      const expectedFullName = `${github.repoOwner}/${github.repoName}`;
+      if (payload.repository.full_name !== expectedFullName) {
+        return res.status(202).send('ignored repository');
+      }
+    }
+
+    if (!shouldTriggerSync(eventName)) {
+      return res.status(202).send('ignored event');
+    }
+
+    // Respond fast, then sync in background so GitHub doesn't time out.
+    setImmediate(() => {
+      triggerSync(client, eventName).catch(() => {});
+    });
+
+    return res.status(202).send('accepted');
+  });
+
+  app.get('/healthz', (_, res) => {
+    res.status(200).json({
+      ok: true,
+      service: 'github-webhook',
+      path: webhook.path
+    });
+  });
+
+  app.listen(webhook.port, () => {
+    serverStarted = true;
+    console.log(`GitHub webhook server listening on port ${webhook.port}${webhook.path}`);
+  });
+}
+
+module.exports = {
+  startGithubWebhookServer
+};

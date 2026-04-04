@@ -16,6 +16,7 @@ This repository is the canonical source for live ProgrammerBot updates.
 - GitHub PR update watcher with AI summaries and themed PR art
 - GitHub issue update watcher with AI summaries and themed issue art
 - GitHub commit watcher with AI summaries and themed commit art
+- Optional instant GitHub webhook trigger for near real-time announcements
 - PM2 + WebSSH control scripts for deployment on Webdock
 
 ## Stack
@@ -69,6 +70,10 @@ Copy `.env.example` to `.env` and fill in:
 - `PR_UPDATE_AUTHOR_NAME`
 - `PR_UPDATE_POLL_INTERVAL_MS`
 - `PR_UPDATE_MAX_PR_FETCH`
+- `GITHUB_WEBHOOK_ENABLED`
+- `GITHUB_WEBHOOK_PORT`
+- `GITHUB_WEBHOOK_PATH`
+- `GITHUB_WEBHOOK_SECRET`
 
 `DISCORD_GUILD_ID` can be left blank for global deployment.
 `GITHUB_TOKEN` can be left blank for public repos, but adding one gives you better rate limits.
@@ -121,6 +126,7 @@ Disk data:
 ## Operations
 
 See [CHEATSHEET.md](./CHEATSHEET.md) for WebSSH commands.
+For instant webhook mode, see [WEBHOOK_SETUP.md](./WEBHOOK_SETUP.md).
 
 ## License
 

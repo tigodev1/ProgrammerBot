@@ -12,6 +12,7 @@ const {
 } = require('discord.js');
 const pongCommand = require('./commands/pong');
 const { markGuildLeft, syncClientGuilds, upsertGuild } = require('./services/databaseService');
+const { startGithubWebhookServer } = require('./services/githubWebhookServer');
 const { startPrUpdateService } = require('./services/prUpdateService');
 const { startPublicStatsService, writePublicStatsSnapshot } = require('./services/publicStatsService');
 const {
@@ -54,6 +55,7 @@ client.once(Events.ClientReady, async (readyClient) => {
     await syncClientGuilds(readyClient);
     startPublicStatsService(readyClient);
     startPrUpdateService(readyClient);
+    startGithubWebhookServer(readyClient);
     writePublicStatsSnapshot(readyClient, 'ready');
     console.log(`Tracked ${readyClient.guilds.cache.size} guild(s) in MySQL.`);
   } catch (error) {
