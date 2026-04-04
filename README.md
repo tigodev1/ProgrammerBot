@@ -2,6 +2,8 @@
 
 Professional multi-server Discord bot built with `discord.js`, MySQL-backed state, and Pollinations-powered AI thread replies.
 
+This repository is the canonical source for live ProgrammerBot updates.
+
 ## Features
 
 - Global or guild-scoped slash command deployment
