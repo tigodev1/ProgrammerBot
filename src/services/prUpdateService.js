@@ -32,7 +32,6 @@ const {
 const { generatePollinationsImage, generatePollinationsReply } = require('./pollinationsService');
 
 const GENERATED_DIR = path.join(__dirname, '..', '..', 'data', 'generated', 'pr-updates');
-const TEMPLATE_PATH = path.join(__dirname, '..', '..', 'Templates', 'ByteronHimself.png');
 const CANVAS_SIZE = 1024;
 
 let prUpdateTimer = null;
@@ -84,9 +83,10 @@ async function analyzePullRequest(pr, files, config) {
     '- headline max 110 chars.',
     '- summary max 280 chars.',
     '- bullets must be 2 or 3 concise bullet points.',
-    '- imagePrompt must describe a Cozy Pixel 8-bit/16-bit retro scene related to the PR update.',
-    '- imagePrompt must leave visual space for a mascot overlay in the lower-right corner.',
-    '- imagePrompt should mention warm colors, cozy lighting, and software-dev vibes.',
+    '- imagePrompt must describe a Cozy Pixel 8-bit/16-bit retro scene specifically tied to the actual code changes.',
+    '- imagePrompt must include Byteron (small blue helper robot mascot) actively doing the update task, not standing idle.',
+    '- imagePrompt must vary environment and camera framing based on the update context so images do not look repetitive.',
+    '- imagePrompt should mention warm colors, cozy lighting, software-dev vibes, and one concrete prop tied to changed files.',
     '- Do not mention Discord, JSON, or instructions in the output.',
     '',
     `Repository: ${config.repoOwner}/${config.repoName}`,
@@ -131,9 +131,10 @@ async function analyzeIssue(issue, config) {
     '- headline max 110 chars.',
     '- summary max 280 chars.',
     '- bullets must be 2 or 3 concise bullet points.',
-    '- imagePrompt must describe a Cozy Pixel 8-bit/16-bit retro scene related to the issue update.',
-    '- imagePrompt must leave visual space for a mascot overlay in the lower-right corner.',
-    '- imagePrompt should feel like a debugging or feature-planning scene with warm colors and cozy lighting.',
+    '- imagePrompt must describe a Cozy Pixel 8-bit/16-bit retro scene specifically tied to the issue details.',
+    '- imagePrompt must include Byteron (small blue helper robot mascot) actively debugging or planning a fix.',
+    '- imagePrompt must vary environment and camera framing so each issue update scene is distinct.',
+    '- imagePrompt should feel like debugging or feature-planning with warm colors, cozy lighting, and specific issue-related props.',
     '',
     `Repository: ${config.repoOwner}/${config.repoName}`,
     `Issue #${issue.number}: ${issue.title}`,
@@ -178,9 +179,10 @@ async function analyzeCommit(commit, config) {
     '- headline max 110 chars.',
     '- summary max 280 chars.',
     '- bullets must be 2 or 3 concise bullet points.',
-    '- imagePrompt must describe a Cozy Pixel 8-bit/16-bit retro scene related to the commit.',
-    '- imagePrompt must leave visual space for a mascot overlay in the lower-right corner.',
-    '- imagePrompt should feel like code shipping, debugging, or feature-building with warm colors and cozy lighting.',
+    '- imagePrompt must describe a Cozy Pixel 8-bit/16-bit retro scene specifically tied to the commit message and changed files.',
+    '- imagePrompt must include Byteron (small blue helper robot mascot) actively shipping, fixing, or reviewing code.',
+    '- imagePrompt must vary environment and camera framing so consecutive commit updates are visually different.',
+    '- imagePrompt should feel like software shipping with warm colors, cozy lighting, and concrete props tied to commit content.',
     '',
     `Repository: ${config.repoOwner}/${config.repoName}`,
     `Branch: ${config.repoBranch}`,
@@ -269,41 +271,6 @@ async function buildPrUpdateImage(pr, analysis) {
     backgroundBuffer = await createFallbackBackground(pr, analysis);
   }
 
-  const mascotBuffer = await fs.readFile(TEMPLATE_PATH);
-  const mascotMetadata = await sharp(mascotBuffer).metadata();
-  const mascotWidth = Math.min(430, Math.max(360, mascotMetadata.width || 360));
-  const resizedMascot = await sharp(mascotBuffer)
-    .resize({
-      width: mascotWidth,
-      withoutEnlargement: true
-    })
-    .png()
-    .toBuffer();
-
-  const mascotShadow = await sharp(resizedMascot)
-    .ensureAlpha()
-    .tint({ r: 20, g: 14, b: 32 })
-    .blur(7)
-    .modulate({ brightness: 0.55, saturation: 0 })
-    .png()
-    .toBuffer();
-
-  const mascotGlow = Buffer.from(
-    `<svg width="${CANVAS_SIZE}" height="${CANVAS_SIZE}" xmlns="http://www.w3.org/2000/svg">
-      <defs>
-        <radialGradient id="g" cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stop-color="rgba(255,220,165,0.33)"/>
-          <stop offset="70%" stop-color="rgba(255,220,165,0.08)"/>
-          <stop offset="100%" stop-color="rgba(255,220,165,0)"/>
-        </radialGradient>
-      </defs>
-      <ellipse cx="${CANVAS_SIZE - 220}" cy="${CANVAS_SIZE - 185}" rx="170" ry="125" fill="url(#g)"/>
-    </svg>`
-  );
-
-  const mascotLeft = CANVAS_SIZE - mascotWidth - 62;
-  const mascotTop = CANVAS_SIZE - Math.round(mascotWidth * 1.04);
-
   const finalBuffer = await sharp(backgroundBuffer)
     .resize(CANVAS_SIZE, CANVAS_SIZE, { fit: 'cover' })
     .composite([
@@ -322,21 +289,6 @@ async function buildPrUpdateImage(pr, analysis) {
         ),
         blend: 'multiply'
       },
-      {
-        input: mascotGlow,
-        blend: 'screen'
-      },
-      {
-        input: mascotShadow,
-        top: mascotTop + 16,
-        left: mascotLeft + 18,
-        blend: 'multiply'
-      },
-      {
-        input: resizedMascot,
-        top: mascotTop,
-        left: mascotLeft
-      }
     ])
     .png()
     .toBuffer();
@@ -378,45 +330,45 @@ async function buildCommitUpdateImage(commit, analysis) {
 function buildAnnouncementContent(pr, analysis, config) {
   const authorLogin = config.authorLogin || config.repoOwner;
   const authorName = config.authorName || authorLogin;
-  const authorUrl = `https://github.com/${authorLogin}`;
-  const bullets = analysis.bullets.map((item) => `- ${item}`).join('\n');
-  const updatedAt = pr.updated_at ? new Date(pr.updated_at).toUTCString() : '';
+  const bullets = analysis.bullets.map((item) => `• ${item}`).join('\n');
+  const updatedAt = pr.updated_at ? new Date(pr.updated_at).toUTCString() : 'now';
 
   return [
-    `## ${analysis.headline}`,
-    analysis.summary,
+    `### 🚀 ${analysis.headline}`,
     bullets,
-    `PR [#${pr.number}](${pr.html_url}) | By [${authorName}](${authorUrl}) | ${updatedAt}`
+    `🔗 PR #${pr.number}: <${pr.html_url}>`,
+    `👤 By ${authorName}: <https://github.com/${authorLogin}>`,
+    `✨ Shipped by ProgrammerBot • ${updatedAt}`
   ].filter(Boolean).join('\n\n');
 }
 
 function buildIssueAnnouncementContent(issue, analysis, config) {
   const authorLogin = config.authorLogin || config.repoOwner;
   const authorName = config.authorName || authorLogin;
-  const authorUrl = `https://github.com/${authorLogin}`;
-  const bullets = analysis.bullets.map((item) => `- ${item}`).join('\n');
-  const updatedAt = issue.updated_at ? new Date(issue.updated_at).toUTCString() : '';
+  const bullets = analysis.bullets.map((item) => `• ${item}`).join('\n');
+  const updatedAt = issue.updated_at ? new Date(issue.updated_at).toUTCString() : 'now';
 
   return [
-    `## ${analysis.headline}`,
-    analysis.summary,
+    `### 🛠️ ${analysis.headline}`,
     bullets,
-    `Issue [#${issue.number}](${issue.html_url}) | By [${authorName}](${authorUrl}) | ${updatedAt}`
+    `🔗 Issue #${issue.number}: <${issue.html_url}>`,
+    `👤 By ${authorName}: <https://github.com/${authorLogin}>`,
+    `✨ Tracked by ProgrammerBot • ${updatedAt}`
   ].filter(Boolean).join('\n\n');
 }
 
 function buildCommitAnnouncementContent(commit, analysis, config) {
   const authorLogin = config.authorLogin || config.repoOwner;
   const authorName = config.authorName || authorLogin;
-  const authorUrl = `https://github.com/${authorLogin}`;
-  const bullets = analysis.bullets.map((item) => `- ${item}`).join('\n');
-  const committedAt = commit.commit?.author?.date ? new Date(commit.commit.author.date).toUTCString() : '';
+  const bullets = analysis.bullets.map((item) => `• ${item}`).join('\n');
+  const committedAt = commit.commit?.author?.date ? new Date(commit.commit.author.date).toUTCString() : 'now';
 
   return [
-    `## ${analysis.headline}`,
-    analysis.summary,
+    `### ✅ ${analysis.headline}`,
     bullets,
-    `Commit [\`${commit.sha.slice(0, 7)}\`](${commit.html_url}) | By [${authorName}](${authorUrl}) | ${config.repoBranch} | ${committedAt}`
+    `🔗 Commit ${commit.sha.slice(0, 7)}: <${commit.html_url}>`,
+    `👤 By ${authorName}: <https://github.com/${authorLogin}> • 🌿 ${config.repoBranch}`,
+    `✨ Built by ProgrammerBot • ${committedAt}`
   ].filter(Boolean).join('\n\n');
 }
 
