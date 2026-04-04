@@ -2,6 +2,8 @@
 
 Professional multi-server Discord bot built with `discord.js`, MySQL-backed state, and Pollinations-powered AI thread replies.
 
+Webhook test marker: this line confirms GitHub push events are flowing.
+
 This repository is the canonical source for live ProgrammerBot updates.
 
 ## Features
