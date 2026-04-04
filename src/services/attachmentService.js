@@ -104,7 +104,7 @@ function buildAttachmentTextBlock(textAttachments) {
 
 function extractCodeBlocks(text) {
   const blocks = [];
-  const regex = /(?:FILE:\s*([^\n`]+)\n)?```([a-zA-Z0-9_.-]+)?\n?([\s\S]*?)```/g;
+  const regex = /FILE:\s*([^\n`]+)\n```([a-zA-Z0-9_.-]+)?\n?([\s\S]*?)```/g;
   let match;
 
   while ((match = regex.exec(String(text || ''))) !== null) {
@@ -144,7 +144,7 @@ function languageToExtension(language) {
 
 function stripCodeBlocks(text) {
   return String(text || '')
-    .replace(/(?:FILE:\s*[^\n`]+\n)?```[a-zA-Z0-9_.-]*\n?[\s\S]*?```/g, '')
+    .replace(/FILE:\s*[^\n`]+\n```[a-zA-Z0-9_.-]*\n?[\s\S]*?```/g, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
