@@ -32,6 +32,7 @@ const {
 const { generatePollinationsImage, generatePollinationsReply } = require('./pollinationsService');
 
 const GENERATED_DIR = path.join(__dirname, '..', '..', 'data', 'generated', 'pr-updates');
+const TEMPLATE_PATH = path.join(__dirname, '..', '..', 'Templates', 'ByteronHimself.png');
 const CANVAS_SIZE = 1024;
 
 let prUpdateTimer = null;
@@ -43,6 +44,16 @@ function truncate(value, maxLength) {
     return text;
   }
   return `${text.slice(0, Math.max(0, maxLength - 3)).trim()}...`;
+}
+
+function hashString(value) {
+  const input = String(value || '');
+  let hash = 0;
+  for (let index = 0; index < input.length; index += 1) {
+    hash = ((hash << 5) - hash) + input.charCodeAt(index);
+    hash |= 0;
+  }
+  return Math.abs(hash);
 }
 
 function summarizeFiles(files) {
@@ -86,6 +97,7 @@ async function analyzePullRequest(pr, files, config) {
     '- imagePrompt must describe a Cozy Pixel 8-bit/16-bit retro scene specifically tied to the actual code changes.',
     '- imagePrompt must include Byteron (small blue helper robot mascot) actively doing the update task, not standing idle.',
     '- imagePrompt must vary environment and camera framing based on the update context so images do not look repetitive.',
+    '- imagePrompt must avoid reusing the same desk room scene unless the update explicitly requires it.',
     '- imagePrompt should mention warm colors, cozy lighting, software-dev vibes, and one concrete prop tied to changed files.',
     '- Do not mention Discord, JSON, or instructions in the output.',
     '',
@@ -134,6 +146,7 @@ async function analyzeIssue(issue, config) {
     '- imagePrompt must describe a Cozy Pixel 8-bit/16-bit retro scene specifically tied to the issue details.',
     '- imagePrompt must include Byteron (small blue helper robot mascot) actively debugging or planning a fix.',
     '- imagePrompt must vary environment and camera framing so each issue update scene is distinct.',
+    '- imagePrompt must avoid repeating the same static office setup.',
     '- imagePrompt should feel like debugging or feature-planning with warm colors, cozy lighting, and specific issue-related props.',
     '',
     `Repository: ${config.repoOwner}/${config.repoName}`,
@@ -182,6 +195,7 @@ async function analyzeCommit(commit, config) {
     '- imagePrompt must describe a Cozy Pixel 8-bit/16-bit retro scene specifically tied to the commit message and changed files.',
     '- imagePrompt must include Byteron (small blue helper robot mascot) actively shipping, fixing, or reviewing code.',
     '- imagePrompt must vary environment and camera framing so consecutive commit updates are visually different.',
+    '- imagePrompt must avoid defaulting to the same room and camera angle each time.',
     '- imagePrompt should feel like software shipping with warm colors, cozy lighting, and concrete props tied to commit content.',
     '',
     `Repository: ${config.repoOwner}/${config.repoName}`,
@@ -260,9 +274,20 @@ async function createFallbackBackground(pr, analysis) {
 
 async function buildPrUpdateImage(pr, analysis) {
   let backgroundBuffer;
+  const variantSeed = hashString(`${pr.number}:${analysis.headline}:${analysis.summary}`);
+  const sceneVariants = [
+    'rainy neon alley coding kiosk',
+    'cozy workshop bench with soldering tools',
+    'retro arcade backroom dev station',
+    'rooftop night coding nook',
+    'sunrise cafe corner with laptop stickers',
+    'pixel library table with debug notes'
+  ];
+  const sceneVariant = sceneVariants[variantSeed % sceneVariants.length];
+  const imagePrompt = `${analysis.imagePrompt}. Scene: ${sceneVariant}. Keep Cozy Pixel 8-bit/16-bit style. Same Byteron character design as reference, integrated naturally into the environment.`;
 
   try {
-    backgroundBuffer = await generatePollinationsImage(analysis.imagePrompt, {
+    backgroundBuffer = await generatePollinationsImage(imagePrompt, {
       width: 1024,
       height: 1024
     });
@@ -271,25 +296,64 @@ async function buildPrUpdateImage(pr, analysis) {
     backgroundBuffer = await createFallbackBackground(pr, analysis);
   }
 
-  const finalBuffer = await sharp(backgroundBuffer)
-    .resize(CANVAS_SIZE, CANVAS_SIZE, { fit: 'cover' })
-    .composite([
-      {
-        input: Buffer.from(
-          `<svg width="${CANVAS_SIZE}" height="${CANVAS_SIZE}" xmlns="http://www.w3.org/2000/svg">
-            <rect width="${CANVAS_SIZE}" height="${CANVAS_SIZE}" fill="none"/>
-            <rect x="0" y="0" width="${CANVAS_SIZE}" height="${CANVAS_SIZE}" fill="url(#shadow)"/>
-            <defs>
-              <linearGradient id="shadow" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color="rgba(17,11,24,0.05)"/>
-                <stop offset="100%" stop-color="rgba(17,11,24,0.32)"/>
-              </linearGradient>
-            </defs>
-          </svg>`
-        ),
-        blend: 'multiply'
-      },
-    ])
+  const seed = hashString(`${pr.number}:${analysis.headline}:${analysis.imagePrompt}`);
+  const mascotScale = 0.24 + ((seed % 4) * 0.03);
+  const mascotWidth = Math.max(240, Math.floor(CANVAS_SIZE * mascotScale));
+  const mascotX = Math.min(CANVAS_SIZE - mascotWidth - 40, 520 + (seed % 220));
+  const mascotY = Math.min(CANVAS_SIZE - mascotWidth - 24, 560 + ((seed >> 3) % 160));
+
+  let mascotBuffer = null;
+  try {
+    mascotBuffer = await sharp(TEMPLATE_PATH)
+      .resize(mascotWidth, mascotWidth, { fit: 'inside' })
+      .png()
+      .toBuffer();
+  } catch (error) {
+    console.error('Unable to load Byteron template:', error.message);
+  }
+
+  const composites = [
+    {
+      input: Buffer.from(
+        `<svg width="${CANVAS_SIZE}" height="${CANVAS_SIZE}" xmlns="http://www.w3.org/2000/svg">
+          <rect width="${CANVAS_SIZE}" height="${CANVAS_SIZE}" fill="none"/>
+          <rect x="0" y="0" width="${CANVAS_SIZE}" height="${CANVAS_SIZE}" fill="url(#shadow)"/>
+          <defs>
+            <linearGradient id="shadow" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="rgba(17,11,24,0.03)"/>
+              <stop offset="100%" stop-color="rgba(17,11,24,0.24)"/>
+            </linearGradient>
+          </defs>
+        </svg>`
+      ),
+      blend: 'multiply'
+    }
+  ];
+
+  if (mascotBuffer) {
+    composites.push({
+      input: Buffer.from(
+        `<svg width="${CANVAS_SIZE}" height="${CANVAS_SIZE}" xmlns="http://www.w3.org/2000/svg">
+          <ellipse cx="${mascotX + Math.floor(mascotWidth * 0.5)}" cy="${mascotY + Math.floor(mascotWidth * 0.9)}" rx="${Math.floor(mascotWidth * 0.32)}" ry="${Math.floor(mascotWidth * 0.12)}" fill="rgba(0,0,0,0.22)" />
+        </svg>`
+      ),
+      blend: 'multiply'
+    });
+    composites.push({
+      input: mascotBuffer,
+      left: mascotX,
+      top: mascotY,
+      blend: 'over'
+    });
+  }
+
+  const pixelBackground = await sharp(backgroundBuffer)
+    .resize(512, 512, { fit: 'cover' })
+    .resize(CANVAS_SIZE, CANVAS_SIZE, { fit: 'cover', kernel: sharp.kernel.nearest })
+    .toBuffer();
+
+  const finalBuffer = await sharp(pixelBackground)
+    .composite(composites)
     .png()
     .toBuffer();
 
@@ -330,45 +394,42 @@ async function buildCommitUpdateImage(commit, analysis) {
 function buildAnnouncementContent(pr, analysis, config) {
   const authorLogin = config.authorLogin || config.repoOwner;
   const authorName = config.authorName || authorLogin;
-  const bullets = analysis.bullets.map((item) => `• ${item}`).join('\n');
+  const emoji = ['✨', '🧩', '⚡'];
+  const bullets = analysis.bullets.map((item, index) => `- ${emoji[index % emoji.length]} ${item}`).join('\n');
   const updatedAt = pr.updated_at ? new Date(pr.updated_at).toUTCString() : 'now';
 
   return [
     `### 🚀 ${analysis.headline}`,
     bullets,
-    `🔗 PR #${pr.number}: <${pr.html_url}>`,
-    `👤 By ${authorName}: <https://github.com/${authorLogin}>`,
-    `✨ Shipped by ProgrammerBot • ${updatedAt}`
+    `PR [#${pr.number}](${pr.html_url}) | By [${authorName}](https://github.com/${authorLogin}) | ${updatedAt}`
   ].filter(Boolean).join('\n\n');
 }
 
 function buildIssueAnnouncementContent(issue, analysis, config) {
   const authorLogin = config.authorLogin || config.repoOwner;
   const authorName = config.authorName || authorLogin;
-  const bullets = analysis.bullets.map((item) => `• ${item}`).join('\n');
+  const emoji = ['🛠️', '🔎', '💡'];
+  const bullets = analysis.bullets.map((item, index) => `- ${emoji[index % emoji.length]} ${item}`).join('\n');
   const updatedAt = issue.updated_at ? new Date(issue.updated_at).toUTCString() : 'now';
 
   return [
     `### 🛠️ ${analysis.headline}`,
     bullets,
-    `🔗 Issue #${issue.number}: <${issue.html_url}>`,
-    `👤 By ${authorName}: <https://github.com/${authorLogin}>`,
-    `✨ Tracked by ProgrammerBot • ${updatedAt}`
+    `Issue [#${issue.number}](${issue.html_url}) | By [${authorName}](https://github.com/${authorLogin}) | ${updatedAt}`
   ].filter(Boolean).join('\n\n');
 }
 
 function buildCommitAnnouncementContent(commit, analysis, config) {
   const authorLogin = config.authorLogin || config.repoOwner;
   const authorName = config.authorName || authorLogin;
-  const bullets = analysis.bullets.map((item) => `• ${item}`).join('\n');
+  const emoji = ['✅', '🧠', '🚀'];
+  const bullets = analysis.bullets.map((item, index) => `- ${emoji[index % emoji.length]} ${item}`).join('\n');
   const committedAt = commit.commit?.author?.date ? new Date(commit.commit.author.date).toUTCString() : 'now';
 
   return [
     `### ✅ ${analysis.headline}`,
     bullets,
-    `🔗 Commit ${commit.sha.slice(0, 7)}: <${commit.html_url}>`,
-    `👤 By ${authorName}: <https://github.com/${authorLogin}> • 🌿 ${config.repoBranch}`,
-    `✨ Built by ProgrammerBot • ${committedAt}`
+    `Commit [\`${commit.sha.slice(0, 7)}\`](${commit.html_url}) | By [${authorName}](https://github.com/${authorLogin}) | 🌿 ${config.repoBranch} | ${committedAt}`
   ].filter(Boolean).join('\n\n');
 }
 
