@@ -80,6 +80,7 @@ function startGithubWebhookServer(client) {
   app.post(webhook.path, (req, res) => {
     const signature = req.get('x-hub-signature-256') || '';
     if (!verifySignature(webhook.secret, req.body, signature)) {
+      console.warn('GitHub webhook rejected: invalid signature');
       return res.status(401).send('invalid signature');
     }
 
@@ -99,13 +100,17 @@ function startGithubWebhookServer(client) {
     if (payload.repository?.full_name) {
       const expectedFullName = `${github.repoOwner}/${github.repoName}`;
       if (payload.repository.full_name !== expectedFullName) {
+        console.log(`GitHub webhook ignored: repository ${payload.repository.full_name}`);
         return res.status(202).send('ignored repository');
       }
     }
 
     if (!shouldTriggerSync(eventName)) {
+      console.log(`GitHub webhook ignored event: ${eventName}`);
       return res.status(202).send('ignored event');
     }
+
+    console.log(`GitHub webhook accepted event: ${eventName}`);
 
     // Respond fast, then sync in background so GitHub doesn't time out.
     setImmediate(() => {

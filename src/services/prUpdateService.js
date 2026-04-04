@@ -498,7 +498,7 @@ async function syncPrUpdates(client, options = {}) {
 
   for (const pr of prs) {
     const tracked = await getTrackedPrUpdate(config.repoOwner, config.repoName, pr.number);
-    if (seedOnly || !tracked) {
+    if (!tracked && seedOnly) {
       await seedTrackedPrUpdate({
         repoOwner: config.repoOwner,
         repoName: config.repoName,
@@ -509,6 +509,11 @@ async function syncPrUpdates(client, options = {}) {
         state: pr.state,
         updatedAtIso: pr.updated_at
       });
+      continue;
+    }
+
+    if (!tracked) {
+      await announcePullRequestUpdate(client, pr, config);
       continue;
     }
 
@@ -541,7 +546,7 @@ async function syncIssueUpdates(client, options = {}) {
 
   for (const issue of issues) {
     const tracked = await getTrackedIssueUpdate(config.repoOwner, config.repoName, issue.number);
-    if (seedOnly || !tracked) {
+    if (!tracked && seedOnly) {
       await seedTrackedIssueUpdate({
         repoOwner: config.repoOwner,
         repoName: config.repoName,
@@ -552,6 +557,11 @@ async function syncIssueUpdates(client, options = {}) {
         state: issue.state,
         updatedAtIso: issue.updated_at
       });
+      continue;
+    }
+
+    if (!tracked) {
+      await announceIssueUpdate(client, issue, config);
       continue;
     }
 
@@ -583,7 +593,7 @@ async function syncCommitUpdates(client, options = {}) {
     const commitTitle = String(commit.commit?.message || 'Commit update').split('\n')[0];
     const committedAtIso = commit.commit?.author?.date || new Date().toISOString();
 
-    if (seedOnly || !tracked) {
+    if (!tracked && seedOnly) {
       await seedTrackedCommitUpdate({
         repoOwner: config.repoOwner,
         repoName: config.repoName,
@@ -594,6 +604,11 @@ async function syncCommitUpdates(client, options = {}) {
         branchName: config.repoBranch,
         committedAtIso
       });
+      continue;
+    }
+
+    if (!tracked) {
+      await announceCommitUpdate(client, commit, config);
       continue;
     }
 
