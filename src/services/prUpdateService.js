@@ -32,6 +32,7 @@ const {
 const { generatePollinationsImage, generatePollinationsReply } = require('./pollinationsService');
 
 const GENERATED_DIR = path.join(__dirname, '..', '..', 'data', 'generated', 'pr-updates');
+const TEMPLATE_PATH = path.join(__dirname, '..', '..', 'Templates', 'ByteronHimself.png');
 const CANVAS_SIZE = 1024;
 
 let prUpdateTimer = null;
@@ -430,6 +431,47 @@ async function buildPrUpdateImage(pr, analysis) {
       blend: 'multiply'
     }
   ];
+
+  // Guaranteed mascot visibility: softly blend Byteron into the generated scene.
+  const mascotSeed = hashString(`${analysis.headline}:${analysis.summary}:${pr.number}`);
+  const mascotScale = 0.17 + ((mascotSeed % 4) * 0.01); // 17-20%
+  const mascotWidth = Math.max(170, Math.floor(CANVAS_SIZE * mascotScale));
+  const mascotX = Math.min(CANVAS_SIZE - mascotWidth - 38, 650 + (mascotSeed % 70));
+  const mascotY = Math.min(CANVAS_SIZE - mascotWidth - 30, 690 + ((mascotSeed >> 2) % 60));
+
+  let mascotBuffer = null;
+  try {
+    mascotBuffer = await sharp(TEMPLATE_PATH)
+      .resize(mascotWidth, mascotWidth, { fit: 'inside' })
+      .modulate({ brightness: 0.98, saturation: 0.96 })
+      .png()
+      .toBuffer();
+  } catch (error) {
+    console.error('Unable to load Byteron template:', error.message);
+  }
+
+  if (mascotBuffer) {
+    composites.push({
+      input: Buffer.from(
+        `<svg width="${CANVAS_SIZE}" height="${CANVAS_SIZE}" xmlns="http://www.w3.org/2000/svg">
+          <ellipse cx="${mascotX + Math.floor(mascotWidth * 0.5)}" cy="${mascotY + Math.floor(mascotWidth * 0.9)}" rx="${Math.floor(mascotWidth * 0.32)}" ry="${Math.floor(mascotWidth * 0.12)}" fill="rgba(0,0,0,0.18)" />
+        </svg>`
+      ),
+      blend: 'multiply'
+    });
+    composites.push({
+      input: mascotBuffer,
+      left: mascotX,
+      top: mascotY,
+      blend: 'soft-light'
+    });
+    composites.push({
+      input: mascotBuffer,
+      left: mascotX,
+      top: mascotY,
+      blend: 'over'
+    });
+  }
 
   const pixelBackground = await sharp(backgroundBuffer)
     .resize(512, 512, { fit: 'cover' })
