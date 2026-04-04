@@ -12,13 +12,115 @@ const {
   extractCodeBlocks,
   stripCodeBlocks
 } = require('./attachmentService');
-const { appendThreadLog, saveIssueNote, searchKnowledge } = require('./knowledgeService');
+const {
+  appendThreadLog,
+  getRecentThreadMessages,
+  getUserHistoryInThread,
+  saveIssueNote,
+  searchKnowledge
+} = require('./knowledgeService');
 const { generatePollinationsReply } = require('./pollinationsService');
 
-const MAX_MEMORY_MESSAGES = 24;
+const MAX_MEMORY_MESSAGES = Number.parseInt(process.env.THREAD_MEMORY_MAX_MESSAGES || '28', 10) || 28;
 const MAX_DISCORD_MESSAGE_LENGTH = 1900;
+const MAX_CONTEXT_MESSAGES = Number.parseInt(process.env.THREAD_CONTEXT_MAX_MESSAGES || '10', 10) || 10;
+const MAX_USER_HISTORY_MESSAGES = Number.parseInt(process.env.THREAD_USER_HISTORY_MAX_MESSAGES || '6', 10) || 6;
 const TYPING_INTERVAL_MS = 8000;
 const threadQueues = new Map();
+
+function detectConversationTone(text) {
+  const value = String(text || '').toLowerCase();
+  const technicalHits = [
+    'stack',
+    'trace',
+    'exception',
+    'compile',
+    'type error',
+    'api',
+    'endpoint',
+    'database',
+    'migration',
+    'latency'
+  ].filter((token) => value.includes(token)).length;
+  const casualHits = [
+    'lol',
+    'lmao',
+    'bro',
+    'bruh',
+    'pls',
+    'pleasee',
+    'idk',
+    'thx',
+    'thanks'
+  ].filter((token) => value.includes(token)).length;
+  const urgencyHits = [
+    'urgent',
+    'asap',
+    'right now',
+    'quick',
+    'fast'
+  ].filter((token) => value.includes(token)).length;
+
+  if (technicalHits >= 2 && technicalHits >= casualHits) {
+    return urgencyHits > 0 ? 'technical-urgent' : 'technical';
+  }
+  if (casualHits > technicalHits) {
+    return urgencyHits > 0 ? 'casual-urgent' : 'casual';
+  }
+  return urgencyHits > 0 ? 'neutral-urgent' : 'neutral';
+}
+
+function detectPrimaryIntent(text, attachmentContext = {}) {
+  const value = String(text || '').toLowerCase();
+
+  if (value.includes('full project') || value.includes('complete project') || value.includes('project structure')) {
+    return 'project-scaffold';
+  }
+  if (value.includes('debug') || value.includes('error') || value.includes('not working') || value.includes('fix')) {
+    return 'debugging';
+  }
+  if (value.includes('refactor') || value.includes('improve') || value.includes('optimize')) {
+    return 'refactor';
+  }
+  if (value.includes('explain') || value.includes('what does') || value.includes('how does')) {
+    return 'explanation';
+  }
+  if ((attachmentContext.textAttachments || []).length > 0) {
+    return 'file-edit';
+  }
+  if ((attachmentContext.imageAttachments || []).length > 0) {
+    return 'screenshot-analysis';
+  }
+
+  return 'general-help';
+}
+
+function formatRecentContext(entries) {
+  if (!Array.isArray(entries) || entries.length === 0) {
+    return 'Recent thread context: none';
+  }
+
+  const lines = entries.map((entry, index) => {
+    const author = entry.authorName || 'unknown';
+    const shortContent = String(entry.content || '').replace(/\s+/g, ' ').slice(0, 260);
+    return `${index + 1}. ${author}: ${shortContent}`;
+  });
+
+  return `Recent thread context:\n${lines.join('\n')}`;
+}
+
+function formatUserHistory(entries, displayName) {
+  if (!Array.isArray(entries) || entries.length === 0) {
+    return `${displayName}'s thread history: none`;
+  }
+
+  const lines = entries.map((entry, index) => {
+    const shortContent = String(entry.content || '').replace(/\s+/g, ' ').slice(0, 220);
+    return `${index + 1}. ${shortContent}`;
+  });
+
+  return `${displayName}'s recent preferences/messages:\n${lines.join('\n')}`;
+}
 
 function buildSystemPrompt(context = {}) {
   const displayName = context.displayName || context.username || 'friend';
@@ -27,30 +129,38 @@ function buildSystemPrompt(context = {}) {
   const hasTextFiles = context.textFileCount > 0;
   const fullProjectMode = Boolean(context.fullProjectMode);
   const robloxScaffoldMode = Boolean(context.robloxScaffoldMode);
+  const tone = context.tone || 'neutral';
+  const intent = context.intent || 'general-help';
+  const recentContext = formatRecentContext(context.recentThreadMessages);
+  const userHistory = formatUserHistory(context.userHistory, displayName);
   const knowledgeBlock = knowledge.length > 0
     ? `Relevant saved notes:\n${knowledge.map((item, index) => `Note ${index + 1}:\n${item.excerpt}`).join('\n\n')}`
     : 'Relevant saved notes: none';
 
   return [
-    'You are ProgrammerBot, a fun, chill, sharp Discord assistant for coding and game-dev chats.',
-    `Match the user tone naturally. If they are casual, be casual. If they are technical, be technical. Use the user name "${displayName}" sometimes when it feels natural.`,
-    'A little personality is good. An occasional fitting emoji is fine, but do not overdo it.',
-    'Keep useful Discord formatting when helpful: headings, bullet lists, and code fences.',
-    'When fixing code, prioritize the corrected code and concrete solution.',
-    'If returning code, put it in fenced code blocks and include FILE: filename.ext on the line before each code block when you know or can infer the filename.',
-    'If returning multiple files, keep file paths clear and consistent.',
-    'Prefer compact, readable formatting over long paragraphs.',
+    'You are ProgrammerBot, an advanced Discord coding assistant focused on practical help, fast debugging, and clean implementations.',
+    `The current user is "${displayName}". Keep rapport friendly and natural, and match their tone style: ${tone}.`,
+    `Detected request intent: ${intent}. Prioritize your structure and output around this intent.`,
+    'Use a chill but competent vibe. You may use small, context-relevant emojis, but keep it professional and not spammy.',
+    'Prefer concise, high-signal responses. Use short sections, bullets when useful, and minimal fluff.',
+    'When fixing code: quickly state root cause, then provide corrected code and exact steps.',
+    'When unsure, ask one sharp clarifying question instead of guessing risky details.',
+    'Keep Discord formatting clean: headings, bullet points, and code fences when needed.',
+    'If returning code, place FILE: filename.ext on the line before each code block when possible.',
+    'If returning multiple files, keep path naming stable and consistent.',
+    'If asked to send only files, avoid extra inline code and prioritize attachments.',
+    'If a screenshot implies an error, diagnose likely cause, provide fix steps, and request full script if confidence is low.',
+    'When the user asks for a full project, include complete runnable scaffolding and do not omit critical files.',
+    'When replying in long technical answers, prioritize the most useful code first, then extra explanation.',
     fullProjectMode
       ? 'The user requested a full project. Include a clear PROJECT STRUCTURE block first, then all FILE blocks needed for a complete runnable scaffold.'
       : 'If project-wide changes are requested, include enough files to make the result runnable.',
     robloxScaffoldMode
       ? 'For Roblox full-project requests, include scripts that create required folders, remotes, and UI hierarchy (server/client setup) instead of only describing them.'
       : 'For Roblox requests, provide practical scripts with exact paths.',
-    'If the user asks for only the file, do not include code inline outside the file attachment.',
-    'If the user shared a screenshot of an error, inspect it and explain the likely problem and best fix.',
-    'If the screenshot is not enough to safely fix the bug, ask for the full script clearly.',
-    'If a full script is attached, edit that script directly and return a corrected version.',
-    'Stay in the context of the current Discord thread conversation and use previous thread messages as memory.',
+    recentContext,
+    userHistory,
+    'Stay in the context of this Discord thread and keep continuity with previous messages.',
     hasImages ? 'The current user message includes image attachments you should inspect.' : 'The current user message does not include images.',
     hasTextFiles ? 'The current user message includes attached text/script files appended into the prompt.' : 'The current user message does not include attached script files.',
     knowledgeBlock
@@ -250,12 +360,25 @@ function startTypingLoop(channel) {
   };
 }
 
-function buildUserContext(message, attachmentContext) {
+function buildUserContext(message, attachmentContext, options = {}) {
   const content = String(message.content || '');
+  const threadId = String(options.threadId || message.channel?.id || '');
+  const userId = String(message.author?.id || '');
+  const textAttachmentBlock = buildAttachmentTextBlock(attachmentContext.textAttachments);
+  const knowledgeQuery = [content, textAttachmentBlock].filter(Boolean).join('\n\n');
+  const recentThreadMessages = threadId ? getRecentThreadMessages(threadId, MAX_CONTEXT_MESSAGES) : [];
+  const userHistory = threadId && userId
+    ? getUserHistoryInThread({ threadId, authorId: userId, limit: MAX_USER_HISTORY_MESSAGES })
+    : [];
+
   return {
     username: message.author.username,
     displayName: message.member?.displayName || message.author.globalName || message.author.username,
-    knowledge: searchKnowledge(`${content}\n${buildAttachmentTextBlock(attachmentContext.textAttachments)}`),
+    tone: detectConversationTone(content),
+    intent: detectPrimaryIntent(content, attachmentContext),
+    knowledge: searchKnowledge(knowledgeQuery),
+    recentThreadMessages,
+    userHistory,
     imageCount: attachmentContext.imageAttachments.length,
     textFileCount: attachmentContext.textAttachments.length,
     preferredFileName: attachmentContext.textAttachments.length === 1 ? attachmentContext.textAttachments[0].name : '',
@@ -331,6 +454,43 @@ function buildProjectTree(paths) {
   };
   walk(root);
   return lines.length > 0 ? lines.join('\n') : 'No file paths found.';
+}
+
+function buildFallbackReply(error, userContext) {
+  const intent = userContext.intent || 'general-help';
+  const displayName = userContext.displayName || userContext.username || 'there';
+  const guidance = intent === 'debugging'
+    ? 'Share the full script, the exact error line, and what you expected to happen.'
+    : 'Send a bit more detail (goal, files, and current output) so I can give a precise fix.';
+
+  return [
+    `Hey ${displayName}, I hit a temporary AI backend issue while generating that reply.`,
+    `Quick next step: ${guidance}`,
+    `Technical note: ${String(error?.message || 'unknown error').slice(0, 240)}`
+  ].join('\n');
+}
+
+async function generateAssistantReply(messages, userContext) {
+  try {
+    return await generatePollinationsReply(messages, {
+      temperature: 0.55,
+      maxTokens: 1800
+    });
+  } catch (error) {
+    console.error('Primary Pollinations request failed:', error);
+    try {
+      return await generatePollinationsReply(messages, {
+        model: 'openai',
+        temperature: 0.45,
+        maxTokens: 1500,
+        maxRetries: 1,
+        timeoutMs: 30000
+      });
+    } catch (secondaryError) {
+      console.error('Fallback Pollinations request failed:', secondaryError);
+      return buildFallbackReply(secondaryError, userContext);
+    }
+  }
 }
 
 async function recordUserMessage(message) {
@@ -413,11 +573,13 @@ async function handleMentionThreadStart(message, client) {
 
     const attachmentContext = await collectAttachmentContext(message);
     const initialPrompt = stripBotMention(message, client.user.id) || 'Say hi and ask how you can help.';
-    const userContext = buildUserContext(message, attachmentContext);
+    const userContext = buildUserContext(message, attachmentContext, {
+      threadId: thread.id
+    });
     const stopTyping = startTypingLoop(thread);
 
     try {
-      const response = await generatePollinationsReply([
+      const response = await generateAssistantReply([
         {
           role: 'system',
           content: buildSystemPrompt(userContext)
@@ -426,7 +588,7 @@ async function handleMentionThreadStart(message, client) {
           role: 'user',
           content: buildUserMessageParts(initialPrompt, attachmentContext)
         }
-      ]);
+      ], userContext);
 
       const sessionMemory = trimMemory([
         { role: 'user', content: initialPrompt },
@@ -484,17 +646,20 @@ async function handleThreadConversationMessage(message) {
     }
 
     await recordUserMessage(message);
-    const userContext = buildUserContext(message, attachmentContext);
+    const userContext = buildUserContext(message, attachmentContext, {
+      threadId: message.channel.id
+    });
     const stopTyping = startTypingLoop(message.channel);
 
     try {
-      const response = await generatePollinationsReply(
+      const response = await generateAssistantReply(
         toPollinationsMessages(
           session.memory,
           userContent || 'Analyze the attached files or screenshot.',
           userContext,
           attachmentContext
-        )
+        ),
+        userContext
       );
 
       const nextMemory = trimMemory([

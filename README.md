@@ -111,6 +111,14 @@ Webhook mode:
 - `GITHUB_WEBHOOK_PATH`
 - `GITHUB_WEBHOOK_SECRET`
 
+AI + memory tuning:
+
+- `POLLINATIONS_TIMEOUT_MS`
+- `POLLINATIONS_MAX_RETRIES`
+- `THREAD_MEMORY_MAX_MESSAGES`
+- `THREAD_CONTEXT_MAX_MESSAGES`
+- `THREAD_USER_HISTORY_MAX_MESSAGES`
+
 ## Project Layout
 
 - `src/index.js` - Discord runtime entrypoint

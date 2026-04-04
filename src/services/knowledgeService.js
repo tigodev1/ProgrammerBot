@@ -4,6 +4,7 @@ const path = require('node:path');
 const knowledgeRoot = path.join(__dirname, '..', '..', 'data', 'knowledge');
 const issuesDir = path.join(knowledgeRoot, 'issues');
 const logsDir = path.join(knowledgeRoot, 'threads');
+const MAX_LOG_BYTES = 1024 * 1024;
 
 function ensureDir(dirPath) {
   if (!fs.existsSync(dirPath)) {
@@ -56,6 +57,68 @@ function appendThreadLog({ threadId, authorId, authorName, content, createdAt })
     createdAt
   };
   fs.appendFileSync(logPath, `${JSON.stringify(entry)}\n`);
+}
+
+function parseJsonLineSafe(value) {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
+  }
+}
+
+function readThreadLogEntries(threadId, limit = 20) {
+  ensureDir(logsDir);
+  const safeLimit = Math.max(1, Math.min(Number(limit) || 20, 200));
+  const logPath = path.join(logsDir, `${sanitizeFileName(threadId)}.jsonl`);
+
+  if (!fs.existsSync(logPath)) {
+    return [];
+  }
+
+  const stat = fs.statSync(logPath);
+  const start = Math.max(0, stat.size - MAX_LOG_BYTES);
+  const fd = fs.openSync(logPath, 'r');
+  try {
+    const length = stat.size - start;
+    const buffer = Buffer.alloc(length);
+    fs.readSync(fd, buffer, 0, length, start);
+    const body = buffer.toString('utf8');
+    const lines = body
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+
+    return lines
+      .slice(-safeLimit)
+      .map(parseJsonLineSafe)
+      .filter((entry) => entry && typeof entry === 'object')
+      .map((entry) => ({
+        threadId: String(entry.threadId || ''),
+        authorId: String(entry.authorId || ''),
+        authorName: String(entry.authorName || ''),
+        content: String(entry.content || '').slice(0, 1600),
+        createdAt: Number(entry.createdAt || 0)
+      }));
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function getRecentThreadMessages(threadId, limit = 12) {
+  return readThreadLogEntries(threadId, limit);
+}
+
+function getUserHistoryInThread({ threadId, authorId, limit = 8 }) {
+  const entries = readThreadLogEntries(threadId, 120);
+  const safeAuthor = String(authorId || '').trim();
+  if (!safeAuthor) {
+    return [];
+  }
+
+  return entries
+    .filter((entry) => entry.authorId === safeAuthor)
+    .slice(-Math.max(1, Math.min(Number(limit) || 8, 40)));
 }
 
 function saveIssueNote({ threadId, guildId, authorId, authorName, content, createdAt }) {
@@ -128,6 +191,8 @@ function searchKnowledge(query, limit = 4) {
 
 module.exports = {
   appendThreadLog,
+  getRecentThreadMessages,
+  getUserHistoryInThread,
   saveIssueNote,
   searchKnowledge
 };
