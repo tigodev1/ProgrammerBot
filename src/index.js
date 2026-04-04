@@ -36,6 +36,14 @@ const client = new Client({
   ]
 });
 
+process.on('unhandledRejection', (reason) => {
+  console.error('Unhandled promise rejection:', reason);
+});
+
+process.on('uncaughtException', (error) => {
+  console.error('Uncaught exception:', error);
+});
+
 client.commands = new Collection();
 client.commands.set(pongCommand.data.name, pongCommand);
 

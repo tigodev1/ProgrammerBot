@@ -114,26 +114,91 @@ function splitLongMessage(content) {
   }
 
   const chunks = [];
-  let remaining = text;
+  const lines = text.split('\n');
+  let current = '';
+  let inFence = false;
+  let fenceHeader = '```';
 
-  while (remaining.length > MAX_DISCORD_MESSAGE_LENGTH) {
-    let splitAt = remaining.lastIndexOf('\n\n', MAX_DISCORD_MESSAGE_LENGTH);
-    if (splitAt < 800) {
-      splitAt = remaining.lastIndexOf('\n', MAX_DISCORD_MESSAGE_LENGTH);
+  const pushChunk = () => {
+    const next = current.trim();
+    if (next) {
+      chunks.push(next);
     }
-    if (splitAt < 400) {
-      splitAt = remaining.lastIndexOf(' ', MAX_DISCORD_MESSAGE_LENGTH);
-    }
-    if (splitAt < 1) {
-      splitAt = MAX_DISCORD_MESSAGE_LENGTH;
+    current = '';
+  };
+
+  const appendLine = (line) => {
+    const prefix = current ? '\n' : '';
+    const candidate = `${current}${prefix}${line}`;
+    if (candidate.length <= MAX_DISCORD_MESSAGE_LENGTH) {
+      current = candidate;
+      return;
     }
 
-    chunks.push(remaining.slice(0, splitAt).trim());
-    remaining = remaining.slice(splitAt).trim();
+    // If a single line is too long, split by words.
+    const words = line.split(' ');
+    for (const word of words) {
+      const wordPrefix = current ? ' ' : '';
+      const wordCandidate = `${current}${wordPrefix}${word}`;
+      if (wordCandidate.length <= MAX_DISCORD_MESSAGE_LENGTH) {
+        current = wordCandidate;
+        continue;
+      }
+
+      if (inFence && current && !current.endsWith('\n```')) {
+        current = `${current}\n\`\`\``;
+      }
+      pushChunk();
+      if (inFence) {
+        current = fenceHeader;
+      }
+      if (word.length > MAX_DISCORD_MESSAGE_LENGTH) {
+        let remainder = word;
+        while (remainder.length > MAX_DISCORD_MESSAGE_LENGTH) {
+          current = remainder.slice(0, MAX_DISCORD_MESSAGE_LENGTH);
+          pushChunk();
+          current = inFence ? fenceHeader : '';
+          remainder = remainder.slice(MAX_DISCORD_MESSAGE_LENGTH);
+        }
+        current = remainder;
+      } else {
+        current = word;
+      }
+    }
+  };
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    const isFence = trimmed.startsWith('```');
+    if (isFence) {
+      if (!inFence) {
+        fenceHeader = trimmed || '```';
+      }
+      inFence = !inFence;
+    }
+
+    const candidatePrefix = current ? '\n' : '';
+    const candidate = `${current}${candidatePrefix}${line}`;
+    if (candidate.length > MAX_DISCORD_MESSAGE_LENGTH) {
+      if (inFence && current && !current.endsWith('\n```')) {
+        current = `${current}\n\`\`\``;
+      }
+      pushChunk();
+      if (inFence) {
+        current = fenceHeader;
+      }
+      appendLine(line);
+    } else {
+      current = candidate;
+    }
   }
 
-  if (remaining) {
-    chunks.push(remaining);
+  if (inFence && current && !current.endsWith('\n```')) {
+    current = `${current}\n\`\`\``;
+  }
+
+  if (current.trim()) {
+    chunks.push(current.trim());
   }
 
   return chunks.filter(Boolean);

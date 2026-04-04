@@ -8,12 +8,14 @@ let serverStarted = false;
 function getWebhookConfig() {
   const enabled = String(process.env.GITHUB_WEBHOOK_ENABLED || 'false').trim().toLowerCase() === 'true';
   const port = Number.parseInt(process.env.GITHUB_WEBHOOK_PORT || '8787', 10);
+  const host = (process.env.GITHUB_WEBHOOK_HOST || '0.0.0.0').trim() || '0.0.0.0';
   const path = (process.env.GITHUB_WEBHOOK_PATH || '/github/webhook').trim() || '/github/webhook';
   const secret = (process.env.GITHUB_WEBHOOK_SECRET || '').trim();
 
   return {
     enabled,
     port: Number.isFinite(port) ? port : 8787,
+    host,
     path: path.startsWith('/') ? path : `/${path}`,
     secret
   };
@@ -131,9 +133,14 @@ function startGithubWebhookServer(client) {
     });
   });
 
-  app.listen(webhook.port, () => {
+  const server = app.listen(webhook.port, webhook.host, () => {
     serverStarted = true;
-    console.log(`GitHub webhook server listening on port ${webhook.port}${webhook.path}`);
+    console.log(`GitHub webhook server listening on ${webhook.host}:${webhook.port}${webhook.path}`);
+  });
+
+  server.on('error', (error) => {
+    serverStarted = false;
+    console.error(`GitHub webhook server failed to bind ${webhook.host}:${webhook.port}:`, error.message);
   });
 }
 

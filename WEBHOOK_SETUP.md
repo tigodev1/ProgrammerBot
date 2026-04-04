@@ -8,6 +8,7 @@ In `ProgrammerBot/.env`, set:
 
 ```env
 GITHUB_WEBHOOK_ENABLED=true
+GITHUB_WEBHOOK_HOST=0.0.0.0
 GITHUB_WEBHOOK_PORT=8787
 GITHUB_WEBHOOK_PATH=/github/webhook
 GITHUB_WEBHOOK_SECRET=replace_with_long_random_secret
@@ -64,7 +65,7 @@ pm2 logs programmer-bot --lines 100 --nostream
 
 Expected line:
 
-`GitHub webhook server listening on port 8787/github/webhook`
+`GitHub webhook server listening on 0.0.0.0:8787/github/webhook`
 
 Then click `Redeliver` in GitHub webhook deliveries.  
 You should see a Discord update posted almost immediately.

@@ -1,4 +1,6 @@
 const DEFAULT_API_BASE_URL = 'https://api.github.com';
+const DEFAULT_REQUEST_TIMEOUT_MS = 15000;
+const DEFAULT_RETRY_COUNT = 3;
 
 function getGithubConfig() {
   const repoOwner = (process.env.GITHUB_REPO_OWNER || '').trim();
@@ -35,20 +37,52 @@ function isGithubPrUpdatesEnabled(config = getGithubConfig()) {
 
 async function githubRequest(pathname) {
   const config = getGithubConfig();
-  const response = await fetch(`${config.apiBaseUrl}${pathname}`, {
-    headers: {
-      Accept: 'application/vnd.github+json',
-      'User-Agent': 'ProgrammerBot',
-      ...(config.token ? { Authorization: `Bearer ${config.token}` } : {})
-    }
-  });
+  const headers = {
+    Accept: 'application/vnd.github+json',
+    'User-Agent': 'ProgrammerBot',
+    ...(config.token ? { Authorization: `Bearer ${config.token}` } : {})
+  };
 
-  if (!response.ok) {
-    const body = await response.text();
-    throw new Error(`GitHub request failed (${response.status}) for ${pathname}: ${body}`);
+  let lastError;
+  for (let attempt = 1; attempt <= DEFAULT_RETRY_COUNT; attempt += 1) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), DEFAULT_REQUEST_TIMEOUT_MS);
+
+    try {
+      const response = await fetch(`${config.apiBaseUrl}${pathname}`, {
+        headers,
+        signal: controller.signal
+      });
+
+      if (response.ok) {
+        clearTimeout(timeout);
+        return response.json();
+      }
+
+      const body = await response.text();
+      const isRetriable = response.status === 429 || response.status >= 500;
+      lastError = new Error(`GitHub request failed (${response.status}) for ${pathname}: ${body}`);
+
+      clearTimeout(timeout);
+      if (!isRetriable || attempt === DEFAULT_RETRY_COUNT) {
+        throw lastError;
+      }
+    } catch (error) {
+      clearTimeout(timeout);
+      const aborted = error?.name === 'AbortError';
+      lastError = aborted
+        ? new Error(`GitHub request timed out after ${DEFAULT_REQUEST_TIMEOUT_MS}ms for ${pathname}`)
+        : error;
+
+      if (attempt === DEFAULT_RETRY_COUNT) {
+        throw lastError;
+      }
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 300 * attempt));
   }
 
-  return response.json();
+  throw lastError || new Error(`GitHub request failed for ${pathname}`);
 }
 
 async function listRecentPullRequests() {
