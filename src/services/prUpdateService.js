@@ -56,6 +56,79 @@ function hashString(value) {
   return Math.abs(hash);
 }
 
+function pickSceneDirectives(analysis) {
+  const text = [
+    analysis?.headline || '',
+    analysis?.summary || '',
+    ...(Array.isArray(analysis?.bullets) ? analysis.bullets : []),
+    analysis?.imagePrompt || ''
+  ].join(' ').toLowerCase();
+
+  const sceneRules = [
+    {
+      keywords: ['gpu', 'runpod', 'cuda', 'compute', 'inference', 'vram', 'infrastructure', 'infra'],
+      scene: 'retro pixel datacenter with rack rows, glowing status panels, and cable runs',
+      action: 'Byteron is installing a fresh GPU blade, checking live thermals, and updating a node map display',
+      props: 'server racks, GPU cards, node dashboard, uptime chart'
+    },
+    {
+      keywords: ['api', 'latency', 'health', 'monitor', 'monitoring', 'status', 'metrics', 'dashboard'],
+      scene: 'cozy control room with wall dashboards and alert monitors',
+      action: 'Byteron is tuning alert thresholds and confirming all green service checks',
+      props: 'latency graph, status board, incident notes'
+    },
+    {
+      keywords: ['database', 'mysql', 'schema', 'migration', 'query', 'index'],
+      scene: 'retro archive vault with terminal stations and database charts',
+      action: 'Byteron is reorganizing tables and validating indexed query plans',
+      props: 'table diagrams, index cards, SQL terminal'
+    },
+    {
+      keywords: ['auth', 'token', 'security', 'permission', 'role', 'secret', 'key'],
+      scene: 'pixel security ops room with lock panels and access matrix monitors',
+      action: 'Byteron is rotating keys and validating permission gates',
+      props: 'access matrix, key vault, audit log feed'
+    },
+    {
+      keywords: ['webhook', 'event', 'github', 'push', 'commit', 'pr', 'issue'],
+      scene: 'retro message relay room with webhook pipes and event lamps',
+      action: 'Byteron is routing event packets from GitHub into delivery channels',
+      props: 'event queue, webhook console, delivery log ticker'
+    },
+    {
+      keywords: ['ui', 'frontend', 'css', 'layout', 'design', 'ux', 'page', 'html'],
+      scene: 'cozy pixel design studio with wireframes and color boards',
+      action: 'Byteron is arranging UI components and testing responsive breakpoints',
+      props: 'wireframe board, style guide swatches, preview monitor'
+    }
+  ];
+
+  let bestRule = null;
+  let bestScore = 0;
+  for (const rule of sceneRules) {
+    let score = 0;
+    for (const keyword of rule.keywords) {
+      if (text.includes(keyword)) {
+        score += 1;
+      }
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestRule = rule;
+    }
+  }
+
+  if (bestRule) {
+    return bestRule;
+  }
+
+  return {
+    scene: 'cozy pixel dev workshop with varied props based on update context',
+    action: 'Byteron is actively implementing and validating the latest update',
+    props: 'task board, terminal output, release notes'
+  };
+}
+
 function summarizeFiles(files) {
   return files.slice(0, 12).map((file) => ({
     filename: file.filename,
@@ -275,6 +348,7 @@ async function createFallbackBackground(pr, analysis) {
 async function buildPrUpdateImage(pr, analysis) {
   let backgroundBuffer;
   const variantSeed = hashString(`${pr.number}:${analysis.headline}:${analysis.summary}`);
+  const sceneDirectives = pickSceneDirectives(analysis);
   const sceneVariants = [
     'rainy neon alley coding kiosk',
     'cozy workshop bench with soldering tools',
@@ -284,7 +358,16 @@ async function buildPrUpdateImage(pr, analysis) {
     'pixel library table with debug notes'
   ];
   const sceneVariant = sceneVariants[variantSeed % sceneVariants.length];
-  const imagePrompt = `${analysis.imagePrompt}. Scene: ${sceneVariant}. Keep Cozy Pixel 8-bit/16-bit style. Same Byteron character design as reference, integrated naturally into the environment.`;
+  const imagePrompt = [
+    analysis.imagePrompt,
+    `Primary scene: ${sceneDirectives.scene}.`,
+    `Byteron action: ${sceneDirectives.action}.`,
+    `Required props: ${sceneDirectives.props}.`,
+    `Secondary variation: ${sceneVariant}.`,
+    'Keep Cozy Pixel 8-bit/16-bit style with warm lighting and clear storytelling.',
+    'Avoid repeating the same desk-only room unless explicitly required by the update context.',
+    'Same Byteron character design as reference, integrated naturally into the environment.'
+  ].join(' ');
 
   try {
     backgroundBuffer = await generatePollinationsImage(imagePrompt, {
