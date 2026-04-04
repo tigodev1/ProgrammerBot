@@ -7,6 +7,14 @@ AI-first Discord bot framework for coding communities.
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Discord.js](https://img.shields.io/badge/discord.js-v14-5865F2?logo=discord&logoColor=white)](https://discord.js.org/)
 
+<p align="center">
+  <img src="./Templates/ByteronHimself.png" alt="Byteron mascot" width="180" />
+</p>
+
+<p align="center">
+  <strong>Byteron-powered coding support, GitHub automation, and polished Discord updates.</strong>
+</p>
+
 ProgrammerBot combines `discord.js`, MySQL persistence, Pollinations AI, and GitHub automation into one production-ready bot that can scale across servers.
 
 ## Quick Links
@@ -16,6 +24,13 @@ ProgrammerBot combines `discord.js`, MySQL persistence, Pollinations AI, and Git
 - [Contributing](./CONTRIBUTING.md)
 - [Security Policy](./SECURITY.md)
 - [Changelog](./CHANGELOG.md)
+
+## Why This Repo
+
+- Strong Discord thread support flow for coding communities
+- Built-in GitHub change summaries with visual announcements
+- Clear deployment path for Webdock + PM2 environments
+- Extensible structure for multi-bot or multi-feature growth
 
 ## What It Does
 
