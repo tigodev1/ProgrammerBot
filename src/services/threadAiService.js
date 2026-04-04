@@ -1,0 +1,385 @@
+const { AttachmentBuilder } = require('discord.js');
+const {
+  createThreadSession,
+  getThreadSession,
+  markThreadInactive,
+  updateThreadMemory
+} = require('./databaseService');
+const {
+  buildAttachmentTextBlock,
+  collectAttachmentContext,
+  createCodeAttachmentPayloads,
+  stripCodeBlocks
+} = require('./attachmentService');
+const { appendThreadLog, saveIssueNote, searchKnowledge } = require('./knowledgeService');
+const { generatePollinationsReply } = require('./pollinationsService');
+
+const MAX_MEMORY_MESSAGES = 24;
+const MAX_DISCORD_MESSAGE_LENGTH = 1900;
+const TYPING_INTERVAL_MS = 8000;
+const threadQueues = new Map();
+
+function buildSystemPrompt(context = {}) {
+  const displayName = context.displayName || context.username || 'friend';
+  const knowledge = Array.isArray(context.knowledge) ? context.knowledge : [];
+  const hasImages = context.imageCount > 0;
+  const hasTextFiles = context.textFileCount > 0;
+  const knowledgeBlock = knowledge.length > 0
+    ? `Relevant saved notes:\n${knowledge.map((item, index) => `Note ${index + 1}:\n${item.excerpt}`).join('\n\n')}`
+    : 'Relevant saved notes: none';
+
+  return [
+    'You are ProgrammerBot, a fun, chill, sharp Discord assistant for coding and game-dev chats.',
+    `Match the user tone naturally. If they are casual, be casual. If they are technical, be technical. Use the user name "${displayName}" sometimes when it feels natural.`,
+    'A little personality is good. An occasional fitting emoji is fine, but do not overdo it.',
+    'Keep useful Discord formatting when helpful: bold, headings, bullet lists, and code fences.',
+    'When fixing code, prioritize the corrected code and concrete solution.',
+    'If returning code, put it in fenced code blocks and include FILE: filename.ext on the line before each code block when you know or can infer the filename.',
+    'If the user asks for only the file, do not include code inline outside the file attachment.',
+    'If the user shared a screenshot of an error, inspect it and explain the likely problem and best fix.',
+    'If the screenshot is not enough to safely fix the bug, ask for the full script clearly.',
+    'If a full script is attached, edit that script directly and return a corrected version.',
+    'Stay in the context of the current Discord thread conversation and use previous thread messages as memory.',
+    hasImages ? 'The current user message includes image attachments you should inspect.' : 'The current user message does not include images.',
+    hasTextFiles ? 'The current user message includes attached text/script files appended into the prompt.' : 'The current user message does not include attached script files.',
+    knowledgeBlock
+  ].join(' ');
+}
+
+function trimMemory(memory) {
+  if (!Array.isArray(memory)) {
+    return [];
+  }
+
+  return memory.slice(-MAX_MEMORY_MESSAGES).map((entry) => ({
+    role: entry.role === 'assistant' ? 'assistant' : 'user',
+    content: String(entry.content || '').slice(0, 6000)
+  }));
+}
+
+function buildUserMessageParts(userContent, attachmentContext) {
+  const parts = [];
+  const textBlock = [userContent, buildAttachmentTextBlock(attachmentContext.textAttachments)]
+    .filter(Boolean)
+    .join('\n\n');
+
+  parts.push({
+    type: 'text',
+    text: textBlock
+  });
+
+  for (const attachment of attachmentContext.imageAttachments) {
+    parts.push({
+      type: 'image_url',
+      image_url: {
+        url: attachment.url
+      }
+    });
+  }
+
+  return parts;
+}
+
+function toPollinationsMessages(memory, userContent, context, attachmentContext) {
+  return [
+    { role: 'system', content: buildSystemPrompt(context) },
+    ...trimMemory(memory),
+    {
+      role: 'user',
+      content: buildUserMessageParts(userContent, attachmentContext)
+    }
+  ];
+}
+
+function stripBotMention(message, botUserId) {
+  const mentionPattern = new RegExp(`<@!?${botUserId}>`, 'g');
+  return message.content.replace(mentionPattern, '').trim();
+}
+
+function queueThreadWork(threadId, work) {
+  const previous = threadQueues.get(threadId) || Promise.resolve();
+  const next = previous.catch(() => {}).then(work);
+  threadQueues.set(threadId, next.finally(() => {
+    if (threadQueues.get(threadId) === next) {
+      threadQueues.delete(threadId);
+    }
+  }));
+  return next;
+}
+
+function splitLongMessage(content) {
+  const text = String(content || '').trim();
+  if (text.length <= MAX_DISCORD_MESSAGE_LENGTH) {
+    return text ? [text] : [];
+  }
+
+  const chunks = [];
+  let remaining = text;
+
+  while (remaining.length > MAX_DISCORD_MESSAGE_LENGTH) {
+    let splitAt = remaining.lastIndexOf('\n\n', MAX_DISCORD_MESSAGE_LENGTH);
+    if (splitAt < 800) {
+      splitAt = remaining.lastIndexOf('\n', MAX_DISCORD_MESSAGE_LENGTH);
+    }
+    if (splitAt < 400) {
+      splitAt = remaining.lastIndexOf(' ', MAX_DISCORD_MESSAGE_LENGTH);
+    }
+    if (splitAt < 1) {
+      splitAt = MAX_DISCORD_MESSAGE_LENGTH;
+    }
+
+    chunks.push(remaining.slice(0, splitAt).trim());
+    remaining = remaining.slice(splitAt).trim();
+  }
+
+  if (remaining) {
+    chunks.push(remaining);
+  }
+
+  return chunks.filter(Boolean);
+}
+
+async function sendChunkedReply(target, content, replyToMessage = null) {
+  const chunks = splitLongMessage(content);
+  let first = true;
+
+  for (const chunk of chunks) {
+    if (replyToMessage && first) {
+      await replyToMessage.reply({ content: chunk });
+    } else {
+      await target.send({ content: chunk });
+    }
+    first = false;
+  }
+}
+
+function startTypingLoop(channel) {
+  let active = true;
+  const tick = async () => {
+    if (!active) {
+      return;
+    }
+    await channel.sendTyping().catch(() => {});
+  };
+
+  tick();
+  const interval = setInterval(tick, TYPING_INTERVAL_MS);
+  if (typeof interval.unref === 'function') {
+    interval.unref();
+  }
+
+  return () => {
+    active = false;
+    clearInterval(interval);
+  };
+}
+
+function buildUserContext(message, attachmentContext) {
+  return {
+    username: message.author.username,
+    displayName: message.member?.displayName || message.author.globalName || message.author.username,
+    knowledge: searchKnowledge(`${message.content}\n${buildAttachmentTextBlock(attachmentContext.textAttachments)}`),
+    imageCount: attachmentContext.imageAttachments.length,
+    textFileCount: attachmentContext.textAttachments.length,
+    preferredFileName: attachmentContext.textAttachments.length === 1 ? attachmentContext.textAttachments[0].name : ''
+  };
+}
+
+function wantsFileOnly(text) {
+  const value = String(text || '').toLowerCase();
+  return (
+    value.includes('send only the file') ||
+    value.includes('only the file') ||
+    value.includes('only send the file') ||
+    value.includes('just the file') ||
+    value.includes('send the file only')
+  );
+}
+
+async function recordUserMessage(message) {
+  appendThreadLog({
+    threadId: message.channel.id,
+    authorId: message.author.id,
+    authorName: message.member?.displayName || message.author.username,
+    content: message.content,
+    createdAt: message.createdTimestamp
+  });
+
+  saveIssueNote({
+    threadId: message.channel.id,
+    guildId: message.guild?.id || '',
+    authorId: message.author.id,
+    authorName: message.member?.displayName || message.author.username,
+    content: message.content,
+    createdAt: message.createdTimestamp
+  });
+}
+
+async function sendCodeAttachmentsIfPresent(channel, content, preferredName = '') {
+  const payloads = createCodeAttachmentPayloads(content, preferredName);
+  if (payloads.length === 0) {
+    return false;
+  }
+
+  const attachments = payloads.map((payload) => new AttachmentBuilder(payload.buffer, { name: payload.name }));
+  await channel.send({ files: attachments });
+  return true;
+}
+
+async function sendAssistantResponse(channel, response, options = {}) {
+  const preferredName = options.preferredFileName || '';
+  const fileOnly = Boolean(options.fileOnly);
+  const hadFiles = await sendCodeAttachmentsIfPresent(channel, response, preferredName);
+  const plainText = stripCodeBlocks(response);
+
+  if (fileOnly && hadFiles) {
+    return;
+  }
+
+  if (plainText) {
+    await sendChunkedReply(channel, plainText, options.replyToMessage || null);
+    return;
+  }
+
+  if (!hadFiles) {
+    await sendChunkedReply(channel, response, options.replyToMessage || null);
+  }
+}
+
+async function handleMentionThreadStart(message, client) {
+  if (!client.user) {
+    return;
+  }
+
+  return queueThreadWork(message.id, async () => {
+    const existingThread = message.hasThread ? await message.fetchThread().catch(() => null) : null;
+    const thread = existingThread || await message.startThread({
+      name: `ProgrammerBot - ${message.author.username}`.slice(0, 100),
+      autoArchiveDuration: 1440,
+      reason: `Bot mentioned by ${message.author.tag}`
+    });
+
+    const attachmentContext = await collectAttachmentContext(message);
+    const initialPrompt = stripBotMention(message, client.user.id) || 'Say hi and ask how you can help.';
+    const userContext = buildUserContext(message, attachmentContext);
+    const stopTyping = startTypingLoop(thread);
+
+    try {
+      const response = await generatePollinationsReply([
+        {
+          role: 'system',
+          content: buildSystemPrompt(userContext)
+        },
+        {
+          role: 'user',
+          content: buildUserMessageParts(initialPrompt, attachmentContext)
+        }
+      ]);
+
+      const sessionMemory = trimMemory([
+        { role: 'user', content: initialPrompt },
+        { role: 'assistant', content: response }
+      ]);
+
+      await createThreadSession({
+        threadId: thread.id,
+        guildId: message.guild.id,
+        parentChannelId: message.channel.id,
+        rootMessageId: message.id,
+        createdByUserId: message.author.id,
+        memory: sessionMemory
+      });
+
+      appendThreadLog({
+        threadId: thread.id,
+        authorId: message.author.id,
+        authorName: message.member?.displayName || message.author.username,
+        content: [initialPrompt, buildAttachmentTextBlock(attachmentContext.textAttachments)].filter(Boolean).join('\n\n'),
+        createdAt: message.createdTimestamp
+      });
+      appendThreadLog({
+        threadId: thread.id,
+        authorId: client.user.id,
+        authorName: client.user.username,
+        content: response,
+        createdAt: Date.now()
+      });
+
+      await sendAssistantResponse(thread, response, {
+        preferredFileName: userContext.preferredFileName,
+        fileOnly: wantsFileOnly(initialPrompt)
+      });
+      return thread;
+    } finally {
+      stopTyping();
+    }
+  });
+}
+
+async function handleThreadConversationMessage(message) {
+  return queueThreadWork(message.channel.id, async () => {
+    const session = await getThreadSession(message.channel.id);
+    if (!session?.isActive) {
+      return false;
+    }
+
+    const userContent = String(message.content || '').trim();
+    const attachmentContext = await collectAttachmentContext(message);
+    const hasContent = userContent || attachmentContext.imageAttachments.length > 0 || attachmentContext.textAttachments.length > 0;
+    if (!hasContent) {
+      return false;
+    }
+
+    await recordUserMessage(message);
+    const userContext = buildUserContext(message, attachmentContext);
+    const stopTyping = startTypingLoop(message.channel);
+
+    try {
+      const response = await generatePollinationsReply(
+        toPollinationsMessages(
+          session.memory,
+          userContent || 'Analyze the attached files or screenshot.',
+          userContext,
+          attachmentContext
+        )
+      );
+
+      const nextMemory = trimMemory([
+        ...session.memory,
+        {
+          role: 'user',
+          content: [userContent, buildAttachmentTextBlock(attachmentContext.textAttachments)].filter(Boolean).join('\n\n') || '[attachment-only message]'
+        },
+        { role: 'assistant', content: response }
+      ]);
+
+      await updateThreadMemory(message.channel.id, nextMemory);
+      appendThreadLog({
+        threadId: message.channel.id,
+        authorId: message.client.user.id,
+        authorName: message.client.user.username,
+        content: response,
+        createdAt: Date.now()
+      });
+
+      await sendAssistantResponse(message.channel, response, {
+        replyToMessage: message,
+        preferredFileName: userContext.preferredFileName,
+        fileOnly: wantsFileOnly(userContent)
+      });
+      return true;
+    } finally {
+      stopTyping();
+    }
+  });
+}
+
+async function handleThreadDeleted(threadId) {
+  await markThreadInactive(threadId);
+}
+
+module.exports = {
+  handleMentionThreadStart,
+  handleThreadConversationMessage,
+  handleThreadDeleted
+};
