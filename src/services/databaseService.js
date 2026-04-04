@@ -78,6 +78,69 @@ async function initializeSchema(pool) {
       KEY idx_programmer_bot_threads_guild_active (guild_id, is_active, updated_at)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
   `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS programmer_bot_pr_updates (
+      repo_owner VARCHAR(100) NOT NULL,
+      repo_name VARCHAR(100) NOT NULL,
+      pr_number INT UNSIGNED NOT NULL,
+      pr_title VARCHAR(255) NOT NULL,
+      pr_url TEXT NOT NULL,
+      author_login VARCHAR(100) NULL,
+      state VARCHAR(32) NOT NULL,
+      updated_at_iso VARCHAR(64) NOT NULL,
+      last_announced_at BIGINT NULL,
+      discord_message_id VARCHAR(32) NULL,
+      summary_json LONGTEXT NULL,
+      image_prompt TEXT NULL,
+      created_at BIGINT NOT NULL,
+      updated_at BIGINT NOT NULL,
+      PRIMARY KEY (repo_owner, repo_name, pr_number),
+      KEY idx_programmer_bot_pr_updates_repo_updated (repo_owner, repo_name, updated_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS programmer_bot_issue_updates (
+      repo_owner VARCHAR(100) NOT NULL,
+      repo_name VARCHAR(100) NOT NULL,
+      issue_number INT UNSIGNED NOT NULL,
+      issue_title VARCHAR(255) NOT NULL,
+      issue_url TEXT NOT NULL,
+      author_login VARCHAR(100) NULL,
+      state VARCHAR(32) NOT NULL,
+      updated_at_iso VARCHAR(64) NOT NULL,
+      last_announced_at BIGINT NULL,
+      discord_message_id VARCHAR(32) NULL,
+      summary_json LONGTEXT NULL,
+      image_prompt TEXT NULL,
+      created_at BIGINT NOT NULL,
+      updated_at BIGINT NOT NULL,
+      PRIMARY KEY (repo_owner, repo_name, issue_number),
+      KEY idx_programmer_bot_issue_updates_repo_updated (repo_owner, repo_name, updated_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS programmer_bot_commit_updates (
+      repo_owner VARCHAR(100) NOT NULL,
+      repo_name VARCHAR(100) NOT NULL,
+      commit_sha VARCHAR(64) NOT NULL,
+      commit_title VARCHAR(255) NOT NULL,
+      commit_url TEXT NOT NULL,
+      author_login VARCHAR(100) NULL,
+      branch_name VARCHAR(100) NOT NULL,
+      committed_at_iso VARCHAR(64) NOT NULL,
+      last_announced_at BIGINT NULL,
+      discord_message_id VARCHAR(32) NULL,
+      summary_json LONGTEXT NULL,
+      image_prompt TEXT NULL,
+      created_at BIGINT NOT NULL,
+      updated_at BIGINT NOT NULL,
+      PRIMARY KEY (repo_owner, repo_name, commit_sha),
+      KEY idx_programmer_bot_commit_updates_repo_updated (repo_owner, repo_name, updated_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+  `);
 }
 
 async function getDb() {
@@ -358,6 +421,519 @@ async function markThreadInactive(threadId, now = Date.now()) {
   );
 }
 
+function mapPrUpdateRow(row) {
+  if (!row) {
+    return null;
+  }
+
+  return {
+    repoOwner: row.repo_owner,
+    repoName: row.repo_name,
+    prNumber: Number(row.pr_number),
+    prTitle: row.pr_title,
+    prUrl: row.pr_url,
+    authorLogin: row.author_login,
+    state: row.state,
+    updatedAtIso: row.updated_at_iso,
+    lastAnnouncedAt: row.last_announced_at ? Number(row.last_announced_at) : null,
+    discordMessageId: row.discord_message_id || null,
+    summary: parseJsonSafe(row.summary_json, null),
+    imagePrompt: row.image_prompt || '',
+    createdAt: Number(row.created_at || 0),
+    updatedAt: Number(row.updated_at || 0)
+  };
+}
+
+function mapIssueUpdateRow(row) {
+  if (!row) {
+    return null;
+  }
+
+  return {
+    repoOwner: row.repo_owner,
+    repoName: row.repo_name,
+    issueNumber: Number(row.issue_number),
+    issueTitle: row.issue_title,
+    issueUrl: row.issue_url,
+    authorLogin: row.author_login,
+    state: row.state,
+    updatedAtIso: row.updated_at_iso,
+    lastAnnouncedAt: row.last_announced_at ? Number(row.last_announced_at) : null,
+    discordMessageId: row.discord_message_id || null,
+    summary: parseJsonSafe(row.summary_json, null),
+    imagePrompt: row.image_prompt || '',
+    createdAt: Number(row.created_at || 0),
+    updatedAt: Number(row.updated_at || 0)
+  };
+}
+
+function mapCommitUpdateRow(row) {
+  if (!row) {
+    return null;
+  }
+
+  return {
+    repoOwner: row.repo_owner,
+    repoName: row.repo_name,
+    commitSha: row.commit_sha,
+    commitTitle: row.commit_title,
+    commitUrl: row.commit_url,
+    authorLogin: row.author_login,
+    branchName: row.branch_name,
+    committedAtIso: row.committed_at_iso,
+    lastAnnouncedAt: row.last_announced_at ? Number(row.last_announced_at) : null,
+    discordMessageId: row.discord_message_id || null,
+    summary: parseJsonSafe(row.summary_json, null),
+    imagePrompt: row.image_prompt || '',
+    createdAt: Number(row.created_at || 0),
+    updatedAt: Number(row.updated_at || 0)
+  };
+}
+
+async function hasTrackedPrBaseline(repoOwner, repoName) {
+  const db = await getDb();
+  const [rows] = await db.execute(
+    `
+      SELECT COUNT(*) AS total
+      FROM programmer_bot_pr_updates
+      WHERE repo_owner = ? AND repo_name = ?
+    `,
+    [repoOwner, repoName]
+  );
+
+  return Number(rows[0]?.total || 0) > 0;
+}
+
+async function getTrackedPrUpdate(repoOwner, repoName, prNumber) {
+  const db = await getDb();
+  const [rows] = await db.execute(
+    `
+      SELECT *
+      FROM programmer_bot_pr_updates
+      WHERE repo_owner = ? AND repo_name = ? AND pr_number = ?
+      LIMIT 1
+    `,
+    [repoOwner, repoName, prNumber]
+  );
+
+  return mapPrUpdateRow(rows[0]);
+}
+
+async function hasTrackedIssueBaseline(repoOwner, repoName) {
+  const db = await getDb();
+  const [rows] = await db.execute(
+    `
+      SELECT COUNT(*) AS total
+      FROM programmer_bot_issue_updates
+      WHERE repo_owner = ? AND repo_name = ?
+    `,
+    [repoOwner, repoName]
+  );
+
+  return Number(rows[0]?.total || 0) > 0;
+}
+
+async function getTrackedIssueUpdate(repoOwner, repoName, issueNumber) {
+  const db = await getDb();
+  const [rows] = await db.execute(
+    `
+      SELECT *
+      FROM programmer_bot_issue_updates
+      WHERE repo_owner = ? AND repo_name = ? AND issue_number = ?
+      LIMIT 1
+    `,
+    [repoOwner, repoName, issueNumber]
+  );
+
+  return mapIssueUpdateRow(rows[0]);
+}
+
+async function hasTrackedCommitBaseline(repoOwner, repoName) {
+  const db = await getDb();
+  const [rows] = await db.execute(
+    `
+      SELECT COUNT(*) AS total
+      FROM programmer_bot_commit_updates
+      WHERE repo_owner = ? AND repo_name = ?
+    `,
+    [repoOwner, repoName]
+  );
+
+  return Number(rows[0]?.total || 0) > 0;
+}
+
+async function getTrackedCommitUpdate(repoOwner, repoName, commitSha) {
+  const db = await getDb();
+  const [rows] = await db.execute(
+    `
+      SELECT *
+      FROM programmer_bot_commit_updates
+      WHERE repo_owner = ? AND repo_name = ? AND commit_sha = ?
+      LIMIT 1
+    `,
+    [repoOwner, repoName, commitSha]
+  );
+
+  return mapCommitUpdateRow(rows[0]);
+}
+
+async function seedTrackedPrUpdate({
+  repoOwner,
+  repoName,
+  prNumber,
+  prTitle,
+  prUrl,
+  authorLogin,
+  state,
+  updatedAtIso,
+  now = Date.now()
+}) {
+  const db = await getDb();
+  await db.execute(
+    `
+      INSERT INTO programmer_bot_pr_updates (
+        repo_owner,
+        repo_name,
+        pr_number,
+        pr_title,
+        pr_url,
+        author_login,
+        state,
+        updated_at_iso,
+        last_announced_at,
+        discord_message_id,
+        summary_json,
+        image_prompt,
+        created_at,
+        updated_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?)
+      ON DUPLICATE KEY UPDATE
+        pr_title = VALUES(pr_title),
+        pr_url = VALUES(pr_url),
+        author_login = VALUES(author_login),
+        state = VALUES(state),
+        updated_at_iso = VALUES(updated_at_iso),
+        updated_at = VALUES(updated_at)
+    `,
+    [
+      repoOwner,
+      repoName,
+      prNumber,
+      prTitle,
+      prUrl,
+      authorLogin,
+      state,
+      updatedAtIso,
+      now,
+      now
+    ]
+  );
+}
+
+async function markPrUpdateAnnounced({
+  repoOwner,
+  repoName,
+  prNumber,
+  prTitle,
+  prUrl,
+  authorLogin,
+  state,
+  updatedAtIso,
+  discordMessageId,
+  summaryJson,
+  imagePrompt,
+  now = Date.now()
+}) {
+  const db = await getDb();
+  await db.execute(
+    `
+      INSERT INTO programmer_bot_pr_updates (
+        repo_owner,
+        repo_name,
+        pr_number,
+        pr_title,
+        pr_url,
+        author_login,
+        state,
+        updated_at_iso,
+        last_announced_at,
+        discord_message_id,
+        summary_json,
+        image_prompt,
+        created_at,
+        updated_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON DUPLICATE KEY UPDATE
+        pr_title = VALUES(pr_title),
+        pr_url = VALUES(pr_url),
+        author_login = VALUES(author_login),
+        state = VALUES(state),
+        updated_at_iso = VALUES(updated_at_iso),
+        last_announced_at = VALUES(last_announced_at),
+        discord_message_id = VALUES(discord_message_id),
+        summary_json = VALUES(summary_json),
+        image_prompt = VALUES(image_prompt),
+        updated_at = VALUES(updated_at)
+    `,
+    [
+      repoOwner,
+      repoName,
+      prNumber,
+      prTitle,
+      prUrl,
+      authorLogin,
+      state,
+      updatedAtIso,
+      now,
+      discordMessageId || null,
+      summaryJson ? JSON.stringify(summaryJson) : null,
+      imagePrompt || null,
+      now,
+      now
+    ]
+  );
+}
+
+async function seedTrackedIssueUpdate({
+  repoOwner,
+  repoName,
+  issueNumber,
+  issueTitle,
+  issueUrl,
+  authorLogin,
+  state,
+  updatedAtIso,
+  now = Date.now()
+}) {
+  const db = await getDb();
+  await db.execute(
+    `
+      INSERT INTO programmer_bot_issue_updates (
+        repo_owner,
+        repo_name,
+        issue_number,
+        issue_title,
+        issue_url,
+        author_login,
+        state,
+        updated_at_iso,
+        last_announced_at,
+        discord_message_id,
+        summary_json,
+        image_prompt,
+        created_at,
+        updated_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?)
+      ON DUPLICATE KEY UPDATE
+        issue_title = VALUES(issue_title),
+        issue_url = VALUES(issue_url),
+        author_login = VALUES(author_login),
+        state = VALUES(state),
+        updated_at_iso = VALUES(updated_at_iso),
+        updated_at = VALUES(updated_at)
+    `,
+    [
+      repoOwner,
+      repoName,
+      issueNumber,
+      issueTitle,
+      issueUrl,
+      authorLogin,
+      state,
+      updatedAtIso,
+      now,
+      now
+    ]
+  );
+}
+
+async function markIssueUpdateAnnounced({
+  repoOwner,
+  repoName,
+  issueNumber,
+  issueTitle,
+  issueUrl,
+  authorLogin,
+  state,
+  updatedAtIso,
+  discordMessageId,
+  summaryJson,
+  imagePrompt,
+  now = Date.now()
+}) {
+  const db = await getDb();
+  await db.execute(
+    `
+      INSERT INTO programmer_bot_issue_updates (
+        repo_owner,
+        repo_name,
+        issue_number,
+        issue_title,
+        issue_url,
+        author_login,
+        state,
+        updated_at_iso,
+        last_announced_at,
+        discord_message_id,
+        summary_json,
+        image_prompt,
+        created_at,
+        updated_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON DUPLICATE KEY UPDATE
+        issue_title = VALUES(issue_title),
+        issue_url = VALUES(issue_url),
+        author_login = VALUES(author_login),
+        state = VALUES(state),
+        updated_at_iso = VALUES(updated_at_iso),
+        last_announced_at = VALUES(last_announced_at),
+        discord_message_id = VALUES(discord_message_id),
+        summary_json = VALUES(summary_json),
+        image_prompt = VALUES(image_prompt),
+        updated_at = VALUES(updated_at)
+    `,
+    [
+      repoOwner,
+      repoName,
+      issueNumber,
+      issueTitle,
+      issueUrl,
+      authorLogin,
+      state,
+      updatedAtIso,
+      now,
+      discordMessageId || null,
+      summaryJson ? JSON.stringify(summaryJson) : null,
+      imagePrompt || null,
+      now,
+      now
+    ]
+  );
+}
+
+async function seedTrackedCommitUpdate({
+  repoOwner,
+  repoName,
+  commitSha,
+  commitTitle,
+  commitUrl,
+  authorLogin,
+  branchName,
+  committedAtIso,
+  now = Date.now()
+}) {
+  const db = await getDb();
+  await db.execute(
+    `
+      INSERT INTO programmer_bot_commit_updates (
+        repo_owner,
+        repo_name,
+        commit_sha,
+        commit_title,
+        commit_url,
+        author_login,
+        branch_name,
+        committed_at_iso,
+        last_announced_at,
+        discord_message_id,
+        summary_json,
+        image_prompt,
+        created_at,
+        updated_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?)
+      ON DUPLICATE KEY UPDATE
+        commit_title = VALUES(commit_title),
+        commit_url = VALUES(commit_url),
+        author_login = VALUES(author_login),
+        branch_name = VALUES(branch_name),
+        committed_at_iso = VALUES(committed_at_iso),
+        updated_at = VALUES(updated_at)
+    `,
+    [
+      repoOwner,
+      repoName,
+      commitSha,
+      commitTitle,
+      commitUrl,
+      authorLogin,
+      branchName,
+      committedAtIso,
+      now,
+      now
+    ]
+  );
+}
+
+async function markCommitUpdateAnnounced({
+  repoOwner,
+  repoName,
+  commitSha,
+  commitTitle,
+  commitUrl,
+  authorLogin,
+  branchName,
+  committedAtIso,
+  discordMessageId,
+  summaryJson,
+  imagePrompt,
+  now = Date.now()
+}) {
+  const db = await getDb();
+  await db.execute(
+    `
+      INSERT INTO programmer_bot_commit_updates (
+        repo_owner,
+        repo_name,
+        commit_sha,
+        commit_title,
+        commit_url,
+        author_login,
+        branch_name,
+        committed_at_iso,
+        last_announced_at,
+        discord_message_id,
+        summary_json,
+        image_prompt,
+        created_at,
+        updated_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON DUPLICATE KEY UPDATE
+        commit_title = VALUES(commit_title),
+        commit_url = VALUES(commit_url),
+        author_login = VALUES(author_login),
+        branch_name = VALUES(branch_name),
+        committed_at_iso = VALUES(committed_at_iso),
+        last_announced_at = VALUES(last_announced_at),
+        discord_message_id = VALUES(discord_message_id),
+        summary_json = VALUES(summary_json),
+        image_prompt = VALUES(image_prompt),
+        updated_at = VALUES(updated_at)
+    `,
+    [
+      repoOwner,
+      repoName,
+      commitSha,
+      commitTitle,
+      commitUrl,
+      authorLogin,
+      branchName,
+      committedAtIso,
+      now,
+      discordMessageId || null,
+      summaryJson ? JSON.stringify(summaryJson) : null,
+      imagePrompt || null,
+      now,
+      now
+    ]
+  );
+}
+
 module.exports = {
   getDb,
   upsertGuild,
@@ -366,5 +942,17 @@ module.exports = {
   createThreadSession,
   getThreadSession,
   updateThreadMemory,
-  markThreadInactive
+  markThreadInactive,
+  getTrackedCommitUpdate,
+  getTrackedPrUpdate,
+  getTrackedIssueUpdate,
+  hasTrackedCommitBaseline,
+  hasTrackedPrBaseline,
+  hasTrackedIssueBaseline,
+  markCommitUpdateAnnounced,
+  markPrUpdateAnnounced,
+  markIssueUpdateAnnounced,
+  seedTrackedCommitUpdate,
+  seedTrackedPrUpdate,
+  seedTrackedIssueUpdate
 };

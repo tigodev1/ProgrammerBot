@@ -1,0 +1,646 @@
+const fs = require('node:fs/promises');
+const path = require('node:path');
+
+const { AttachmentBuilder } = require('discord.js');
+const sharp = require('sharp');
+
+const {
+  getTrackedCommitUpdate,
+  getTrackedIssueUpdate,
+  getTrackedPrUpdate,
+  hasTrackedCommitBaseline,
+  hasTrackedIssueBaseline,
+  hasTrackedPrBaseline,
+  markCommitUpdateAnnounced,
+  markIssueUpdateAnnounced,
+  markPrUpdateAnnounced,
+  seedTrackedCommitUpdate,
+  seedTrackedIssueUpdate,
+  seedTrackedPrUpdate
+} = require('./databaseService');
+const {
+  getCommit,
+  getGithubConfig,
+  getIssue,
+  getPullRequest,
+  isGithubPrUpdatesEnabled,
+  listRecentCommits,
+  listRecentIssues,
+  listPullRequestFiles,
+  listRecentPullRequests
+} = require('./githubService');
+const { generatePollinationsImage, generatePollinationsReply } = require('./pollinationsService');
+
+const GENERATED_DIR = path.join(__dirname, '..', '..', 'data', 'generated', 'pr-updates');
+const TEMPLATE_PATH = path.join(__dirname, '..', '..', 'Templates', 'ByteronHimself.png');
+
+let prUpdateTimer = null;
+let isRunning = false;
+
+function truncate(value, maxLength) {
+  const text = String(value || '').trim();
+  if (text.length <= maxLength) {
+    return text;
+  }
+  return `${text.slice(0, Math.max(0, maxLength - 3)).trim()}...`;
+}
+
+function summarizeFiles(files) {
+  return files.slice(0, 12).map((file) => ({
+    filename: file.filename,
+    status: file.status,
+    additions: file.additions,
+    deletions: file.deletions,
+    changes: file.changes,
+    patch: truncate(file.patch || '', 900)
+  }));
+}
+
+function parseJsonResponse(text) {
+  const raw = String(text || '').trim();
+  if (!raw) {
+    throw new Error('AI returned an empty PR analysis payload.');
+  }
+
+  const fenced = raw.match(/```json\s*([\s\S]+?)```/i);
+  const candidate = fenced ? fenced[1].trim() : raw;
+  const start = candidate.indexOf('{');
+  const end = candidate.lastIndexOf('}');
+  if (start === -1 || end === -1 || end <= start) {
+    throw new Error(`AI PR analysis did not contain JSON: ${raw}`);
+  }
+
+  return JSON.parse(candidate.slice(start, end + 1));
+}
+
+async function analyzePullRequest(pr, files, config) {
+  const prompt = [
+    'You write polished Discord PR update copy for a coding bot.',
+    'Return JSON only. No markdown fences.',
+    'Schema:',
+    '{"headline":"string","summary":"string","bullets":["string"],"imagePrompt":"string"}',
+    'Requirements:',
+    '- headline max 110 chars.',
+    '- summary max 280 chars.',
+    '- bullets must be 2 or 3 concise bullet points.',
+    '- imagePrompt must describe a Cozy Pixel 8-bit/16-bit retro scene related to the PR update.',
+    '- imagePrompt must leave visual space for a mascot overlay in the lower-right corner.',
+    '- imagePrompt should mention warm colors, cozy lighting, and software-dev vibes.',
+    '- Do not mention Discord, JSON, or instructions in the output.',
+    '',
+    `Repository: ${config.repoOwner}/${config.repoName}`,
+    `PR #${pr.number}: ${pr.title}`,
+    `State: ${pr.state}`,
+    `Author login: ${pr.user?.login || 'unknown'}`,
+    `PR body:\n${truncate(pr.body || '', 3000) || '(empty)'}`,
+    `Changed files JSON:\n${JSON.stringify(summarizeFiles(files), null, 2)}`
+  ].join('\n');
+
+  const response = await generatePollinationsReply([
+    {
+      role: 'system',
+      content: 'You are a precise engineering release writer. Output valid JSON only.'
+    },
+    {
+      role: 'user',
+      content: prompt
+    }
+  ]);
+
+  const parsed = parseJsonResponse(response);
+  const bullets = Array.isArray(parsed.bullets)
+    ? parsed.bullets.map((item) => truncate(item, 140)).filter(Boolean).slice(0, 3)
+    : [];
+
+  return {
+    headline: truncate(parsed.headline || `PR #${pr.number} update`, 110),
+    summary: truncate(parsed.summary || pr.title, 280),
+    bullets: bullets.length > 0 ? bullets : [truncate(pr.title, 140)],
+    imagePrompt: truncate(parsed.imagePrompt || `Cozy pixel art coding workspace themed around PR #${pr.number}`, 700)
+  };
+}
+
+async function analyzeIssue(issue, config) {
+  const prompt = [
+    'You write polished Discord issue update copy for a coding bot.',
+    'Return JSON only. No markdown fences.',
+    'Schema:',
+    '{"headline":"string","summary":"string","bullets":["string"],"imagePrompt":"string"}',
+    'Requirements:',
+    '- headline max 110 chars.',
+    '- summary max 280 chars.',
+    '- bullets must be 2 or 3 concise bullet points.',
+    '- imagePrompt must describe a Cozy Pixel 8-bit/16-bit retro scene related to the issue update.',
+    '- imagePrompt must leave visual space for a mascot overlay in the lower-right corner.',
+    '- imagePrompt should feel like a debugging or feature-planning scene with warm colors and cozy lighting.',
+    '',
+    `Repository: ${config.repoOwner}/${config.repoName}`,
+    `Issue #${issue.number}: ${issue.title}`,
+    `State: ${issue.state}`,
+    `Author login: ${issue.user?.login || 'unknown'}`,
+    `Labels: ${(issue.labels || []).map((label) => typeof label === 'string' ? label : label.name).filter(Boolean).join(', ') || '(none)'}`,
+    `Issue body:\n${truncate(issue.body || '', 3000) || '(empty)'}`
+  ].join('\n');
+
+  const response = await generatePollinationsReply([
+    {
+      role: 'system',
+      content: 'You are a precise engineering release writer. Output valid JSON only.'
+    },
+    {
+      role: 'user',
+      content: prompt
+    }
+  ]);
+
+  const parsed = parseJsonResponse(response);
+  const bullets = Array.isArray(parsed.bullets)
+    ? parsed.bullets.map((item) => truncate(item, 140)).filter(Boolean).slice(0, 3)
+    : [];
+
+  return {
+    headline: truncate(parsed.headline || `Issue #${issue.number} update`, 110),
+    summary: truncate(parsed.summary || issue.title, 280),
+    bullets: bullets.length > 0 ? bullets : [truncate(issue.title, 140)],
+    imagePrompt: truncate(parsed.imagePrompt || `Cozy pixel art debugging scene themed around issue #${issue.number}`, 700)
+  };
+}
+
+async function analyzeCommit(commit, config) {
+  const changedFiles = Array.isArray(commit.files) ? summarizeFiles(commit.files) : [];
+  const prompt = [
+    'You write polished Discord commit update copy for a coding bot.',
+    'Return JSON only. No markdown fences.',
+    'Schema:',
+    '{"headline":"string","summary":"string","bullets":["string"],"imagePrompt":"string"}',
+    'Requirements:',
+    '- headline max 110 chars.',
+    '- summary max 280 chars.',
+    '- bullets must be 2 or 3 concise bullet points.',
+    '- imagePrompt must describe a Cozy Pixel 8-bit/16-bit retro scene related to the commit.',
+    '- imagePrompt must leave visual space for a mascot overlay in the lower-right corner.',
+    '- imagePrompt should feel like code shipping, debugging, or feature-building with warm colors and cozy lighting.',
+    '',
+    `Repository: ${config.repoOwner}/${config.repoName}`,
+    `Branch: ${config.repoBranch}`,
+    `Commit SHA: ${commit.sha}`,
+    `Commit message: ${commit.commit?.message || '(empty)'}`,
+    `Author login: ${commit.author?.login || commit.commit?.author?.name || 'unknown'}`,
+    `Changed files JSON:\n${JSON.stringify(changedFiles, null, 2)}`
+  ].join('\n');
+
+  const response = await generatePollinationsReply([
+    {
+      role: 'system',
+      content: 'You are a precise engineering release writer. Output valid JSON only.'
+    },
+    {
+      role: 'user',
+      content: prompt
+    }
+  ]);
+
+  const parsed = parseJsonResponse(response);
+  const bullets = Array.isArray(parsed.bullets)
+    ? parsed.bullets.map((item) => truncate(item, 140)).filter(Boolean).slice(0, 3)
+    : [];
+  const commitTitle = String(commit.commit?.message || 'Commit update').split('\n')[0];
+
+  return {
+    headline: truncate(parsed.headline || truncate(commitTitle, 110), 110),
+    summary: truncate(parsed.summary || commitTitle, 280),
+    bullets: bullets.length > 0 ? bullets : [truncate(commitTitle, 140)],
+    imagePrompt: truncate(parsed.imagePrompt || `Cozy pixel art coding scene themed around commit ${commit.sha.slice(0, 7)}`, 700)
+  };
+}
+
+function escapeSvg(text) {
+  return String(text || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+async function createFallbackBackground(pr, analysis) {
+  const title = escapeSvg(truncate(analysis.headline || pr.title, 48));
+  const subtitle = escapeSvg(`PR #${pr.number}  ${pr.state.toUpperCase()}`);
+  const summary = escapeSvg(truncate(analysis.summary, 140));
+  const svg = `
+    <svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#2b1d3b" />
+          <stop offset="48%" stop-color="#5f4b8b" />
+          <stop offset="100%" stop-color="#f2bb7c" />
+        </linearGradient>
+      </defs>
+      <rect width="1024" height="1024" fill="url(#bg)" />
+      <circle cx="770" cy="210" r="120" fill="#ffe0ad" opacity="0.45" />
+      <rect x="96" y="132" width="598" height="412" rx="24" fill="#3b2b54" opacity="0.9" />
+      <rect x="132" y="176" width="526" height="32" rx="8" fill="#7fe6cf" opacity="0.9" />
+      <rect x="132" y="240" width="460" height="20" rx="8" fill="#f8e8c4" opacity="0.9" />
+      <rect x="132" y="280" width="370" height="20" rx="8" fill="#f8e8c4" opacity="0.7" />
+      <rect x="132" y="348" width="256" height="112" rx="16" fill="#20162d" opacity="0.92" />
+      <rect x="420" y="348" width="170" height="112" rx="16" fill="#20162d" opacity="0.92" />
+      <text x="120" y="624" font-family="monospace" font-size="54" font-weight="700" fill="#fff7dc">${title}</text>
+      <text x="120" y="692" font-family="monospace" font-size="28" font-weight="600" fill="#7fe6cf">${subtitle}</text>
+      <foreignObject x="120" y="730" width="640" height="180">
+        <div xmlns="http://www.w3.org/1999/xhtml" style="font-family: monospace; color: #fff7dc; font-size: 24px; line-height: 1.4;">${summary}</div>
+      </foreignObject>
+    </svg>
+  `;
+
+  return sharp(Buffer.from(svg)).png().toBuffer();
+}
+
+async function buildPrUpdateImage(pr, analysis) {
+  let backgroundBuffer;
+
+  try {
+    backgroundBuffer = await generatePollinationsImage(analysis.imagePrompt, {
+      width: 1024,
+      height: 1024
+    });
+  } catch (error) {
+    console.error(`Falling back to local PR art for PR #${pr.number}:`, error.message);
+    backgroundBuffer = await createFallbackBackground(pr, analysis);
+  }
+
+  const mascotBuffer = await fs.readFile(TEMPLATE_PATH);
+  const mascotMetadata = await sharp(mascotBuffer).metadata();
+  const mascotWidth = Math.min(300, mascotMetadata.width || 300);
+  const resizedMascot = await sharp(mascotBuffer)
+    .resize({
+      width: mascotWidth,
+      withoutEnlargement: true
+    })
+    .png()
+    .toBuffer();
+
+  const finalBuffer = await sharp(backgroundBuffer)
+    .resize(1024, 1024, { fit: 'cover' })
+    .composite([
+      {
+        input: Buffer.from(
+          `<svg width="1024" height="1024" xmlns="http://www.w3.org/2000/svg">
+            <rect width="1024" height="1024" fill="none"/>
+            <rect x="0" y="0" width="1024" height="1024" fill="url(#shadow)"/>
+            <defs>
+              <linearGradient id="shadow" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="rgba(17,11,24,0.05)"/>
+                <stop offset="100%" stop-color="rgba(17,11,24,0.32)"/>
+              </linearGradient>
+            </defs>
+          </svg>`
+        ),
+        blend: 'multiply'
+      },
+      {
+        input: resizedMascot,
+        top: 1024 - 340,
+        left: 1024 - mascotWidth - 70
+      }
+    ])
+    .png()
+    .toBuffer();
+
+  await fs.mkdir(GENERATED_DIR, { recursive: true });
+  const filename = `pr-${pr.number}-${Date.now()}.png`;
+  const outputPath = path.join(GENERATED_DIR, filename);
+  await fs.writeFile(outputPath, finalBuffer);
+
+  return {
+    buffer: finalBuffer,
+    filename,
+    path: outputPath
+  };
+}
+
+async function buildIssueUpdateImage(issue, analysis) {
+  return buildPrUpdateImage(
+    {
+      number: issue.number,
+      title: issue.title,
+      state: issue.state
+    },
+    analysis
+  );
+}
+
+async function buildCommitUpdateImage(commit, analysis) {
+  return buildPrUpdateImage(
+    {
+      number: commit.sha.slice(0, 7),
+      title: String(commit.commit?.message || 'Commit update').split('\n')[0],
+      state: 'commit'
+    },
+    analysis
+  );
+}
+
+function buildAnnouncementContent(pr, analysis, config) {
+  const authorLogin = config.authorLogin || config.repoOwner;
+  const authorName = config.authorName || authorLogin;
+  const authorUrl = `https://github.com/${authorLogin}`;
+  const bullets = analysis.bullets.map((item) => `- ${item}`).join('\n');
+  const updatedAt = pr.updated_at ? new Date(pr.updated_at).toUTCString() : '';
+
+  return [
+    `## ${analysis.headline}`,
+    analysis.summary,
+    bullets,
+    `PR [#${pr.number}](${pr.html_url}) | By [${authorName}](${authorUrl}) | ${updatedAt}`
+  ].filter(Boolean).join('\n\n');
+}
+
+function buildIssueAnnouncementContent(issue, analysis, config) {
+  const authorLogin = config.authorLogin || config.repoOwner;
+  const authorName = config.authorName || authorLogin;
+  const authorUrl = `https://github.com/${authorLogin}`;
+  const bullets = analysis.bullets.map((item) => `- ${item}`).join('\n');
+  const updatedAt = issue.updated_at ? new Date(issue.updated_at).toUTCString() : '';
+
+  return [
+    `## ${analysis.headline}`,
+    analysis.summary,
+    bullets,
+    `Issue [#${issue.number}](${issue.html_url}) | By [${authorName}](${authorUrl}) | ${updatedAt}`
+  ].filter(Boolean).join('\n\n');
+}
+
+function buildCommitAnnouncementContent(commit, analysis, config) {
+  const authorLogin = config.authorLogin || config.repoOwner;
+  const authorName = config.authorName || authorLogin;
+  const authorUrl = `https://github.com/${authorLogin}`;
+  const bullets = analysis.bullets.map((item) => `- ${item}`).join('\n');
+  const committedAt = commit.commit?.author?.date ? new Date(commit.commit.author.date).toUTCString() : '';
+
+  return [
+    `## ${analysis.headline}`,
+    analysis.summary,
+    bullets,
+    `Commit [\`${commit.sha.slice(0, 7)}\`](${commit.html_url}) | By [${authorName}](${authorUrl}) | ${config.repoBranch} | ${committedAt}`
+  ].filter(Boolean).join('\n\n');
+}
+
+async function announcePullRequestUpdate(client, pr, config) {
+  const channel = await client.channels.fetch(config.channelId).catch(() => null);
+  if (!channel?.isTextBased()) {
+    throw new Error(`PR update channel ${config.channelId} is missing or not text-based.`);
+  }
+
+  const [freshPr, files] = await Promise.all([
+    getPullRequest(pr.number),
+    listPullRequestFiles(pr.number)
+  ]);
+  const analysis = await analyzePullRequest(freshPr, files, config);
+  const image = await buildPrUpdateImage(freshPr, analysis);
+  const content = buildAnnouncementContent(freshPr, analysis, config);
+
+  const sentMessage = await channel.send({
+    content,
+    files: [new AttachmentBuilder(image.buffer, { name: image.filename })]
+  });
+
+  await markPrUpdateAnnounced({
+    repoOwner: config.repoOwner,
+    repoName: config.repoName,
+    prNumber: freshPr.number,
+    prTitle: freshPr.title,
+    prUrl: freshPr.html_url,
+    authorLogin: freshPr.user?.login || null,
+    state: freshPr.state,
+    updatedAtIso: freshPr.updated_at,
+    discordMessageId: sentMessage.id,
+    summaryJson: analysis,
+    imagePrompt: analysis.imagePrompt
+  });
+}
+
+async function announceIssueUpdate(client, issue, config) {
+  const channel = await client.channels.fetch(config.issueChannelId || config.channelId).catch(() => null);
+  if (!channel?.isTextBased()) {
+    throw new Error(`Issue update channel ${config.issueChannelId || config.channelId} is missing or not text-based.`);
+  }
+
+  const freshIssue = await getIssue(issue.number);
+  const analysis = await analyzeIssue(freshIssue, config);
+  const image = await buildIssueUpdateImage(freshIssue, analysis);
+  const content = buildIssueAnnouncementContent(freshIssue, analysis, config);
+
+  const sentMessage = await channel.send({
+    content,
+    files: [new AttachmentBuilder(image.buffer, { name: image.filename })]
+  });
+
+  await markIssueUpdateAnnounced({
+    repoOwner: config.repoOwner,
+    repoName: config.repoName,
+    issueNumber: freshIssue.number,
+    issueTitle: freshIssue.title,
+    issueUrl: freshIssue.html_url,
+    authorLogin: freshIssue.user?.login || null,
+    state: freshIssue.state,
+    updatedAtIso: freshIssue.updated_at,
+    discordMessageId: sentMessage.id,
+    summaryJson: analysis,
+    imagePrompt: analysis.imagePrompt
+  });
+}
+
+async function announceCommitUpdate(client, commit, config) {
+  const channel = await client.channels.fetch(config.commitChannelId || config.channelId).catch(() => null);
+  if (!channel?.isTextBased()) {
+    throw new Error(`Commit update channel ${config.commitChannelId || config.channelId} is missing or not text-based.`);
+  }
+
+  const freshCommit = await getCommit(commit.sha);
+  const analysis = await analyzeCommit(freshCommit, config);
+  const image = await buildCommitUpdateImage(freshCommit, analysis);
+  const content = buildCommitAnnouncementContent(freshCommit, analysis, config);
+
+  const sentMessage = await channel.send({
+    content,
+    files: [new AttachmentBuilder(image.buffer, { name: image.filename })]
+  });
+
+  await markCommitUpdateAnnounced({
+    repoOwner: config.repoOwner,
+    repoName: config.repoName,
+    commitSha: freshCommit.sha,
+    commitTitle: String(freshCommit.commit?.message || 'Commit update').split('\n')[0],
+    commitUrl: freshCommit.html_url,
+    authorLogin: freshCommit.author?.login || freshCommit.commit?.author?.name || null,
+    branchName: config.repoBranch,
+    committedAtIso: freshCommit.commit?.author?.date || new Date().toISOString(),
+    discordMessageId: sentMessage.id,
+    summaryJson: analysis,
+    imagePrompt: analysis.imagePrompt
+  });
+}
+
+async function syncPrUpdates(client, options = {}) {
+  const config = getGithubConfig();
+  if (!isGithubPrUpdatesEnabled(config)) {
+    return;
+  }
+
+  const currentPrs = await listRecentPullRequests();
+  if (!Array.isArray(currentPrs) || currentPrs.length === 0) {
+    return;
+  }
+
+  const hasBaseline = await hasTrackedPrBaseline(config.repoOwner, config.repoName);
+  const seedOnly = options.seedOnly ?? !hasBaseline;
+  const prs = [...currentPrs].reverse();
+
+  for (const pr of prs) {
+    const tracked = await getTrackedPrUpdate(config.repoOwner, config.repoName, pr.number);
+    if (seedOnly || !tracked) {
+      await seedTrackedPrUpdate({
+        repoOwner: config.repoOwner,
+        repoName: config.repoName,
+        prNumber: pr.number,
+        prTitle: pr.title,
+        prUrl: pr.html_url,
+        authorLogin: pr.user?.login || null,
+        state: pr.state,
+        updatedAtIso: pr.updated_at
+      });
+      continue;
+    }
+
+    if (tracked.updatedAtIso === pr.updated_at && tracked.state === pr.state && tracked.prTitle === pr.title) {
+      continue;
+    }
+
+    await announcePullRequestUpdate(client, pr, config);
+  }
+}
+
+async function syncIssueUpdates(client, options = {}) {
+  const config = getGithubConfig();
+  if (!isGithubPrUpdatesEnabled(config)) {
+    return;
+  }
+
+  const currentIssues = await listRecentIssues();
+  const filteredIssues = Array.isArray(currentIssues)
+    ? currentIssues.filter((issue) => !issue.pull_request)
+    : [];
+
+  if (filteredIssues.length === 0) {
+    return;
+  }
+
+  const hasBaseline = await hasTrackedIssueBaseline(config.repoOwner, config.repoName);
+  const seedOnly = options.seedOnly ?? !hasBaseline;
+  const issues = [...filteredIssues].reverse();
+
+  for (const issue of issues) {
+    const tracked = await getTrackedIssueUpdate(config.repoOwner, config.repoName, issue.number);
+    if (seedOnly || !tracked) {
+      await seedTrackedIssueUpdate({
+        repoOwner: config.repoOwner,
+        repoName: config.repoName,
+        issueNumber: issue.number,
+        issueTitle: issue.title,
+        issueUrl: issue.html_url,
+        authorLogin: issue.user?.login || null,
+        state: issue.state,
+        updatedAtIso: issue.updated_at
+      });
+      continue;
+    }
+
+    if (tracked.updatedAtIso === issue.updated_at && tracked.state === issue.state && tracked.issueTitle === issue.title) {
+      continue;
+    }
+
+    await announceIssueUpdate(client, issue, config);
+  }
+}
+
+async function syncCommitUpdates(client, options = {}) {
+  const config = getGithubConfig();
+  if (!isGithubPrUpdatesEnabled(config)) {
+    return;
+  }
+
+  const currentCommits = await listRecentCommits();
+  if (!Array.isArray(currentCommits) || currentCommits.length === 0) {
+    return;
+  }
+
+  const hasBaseline = await hasTrackedCommitBaseline(config.repoOwner, config.repoName);
+  const seedOnly = options.seedOnly ?? !hasBaseline;
+  const commits = [...currentCommits].reverse();
+
+  for (const commit of commits) {
+    const tracked = await getTrackedCommitUpdate(config.repoOwner, config.repoName, commit.sha);
+    const commitTitle = String(commit.commit?.message || 'Commit update').split('\n')[0];
+    const committedAtIso = commit.commit?.author?.date || new Date().toISOString();
+
+    if (seedOnly || !tracked) {
+      await seedTrackedCommitUpdate({
+        repoOwner: config.repoOwner,
+        repoName: config.repoName,
+        commitSha: commit.sha,
+        commitTitle,
+        commitUrl: commit.html_url,
+        authorLogin: commit.author?.login || commit.commit?.author?.name || null,
+        branchName: config.repoBranch,
+        committedAtIso
+      });
+      continue;
+    }
+
+    if (tracked.committedAtIso === committedAtIso && tracked.commitTitle === commitTitle) {
+      continue;
+    }
+
+    await announceCommitUpdate(client, commit, config);
+  }
+}
+
+async function runPrUpdateSync(client, options = {}) {
+  if (isRunning) {
+    return;
+  }
+
+  isRunning = true;
+  try {
+    await syncPrUpdates(client, options);
+    await syncIssueUpdates(client, options);
+    await syncCommitUpdates(client, options);
+  } catch (error) {
+    console.error('PR update sync failed:', error);
+  } finally {
+    isRunning = false;
+  }
+}
+
+function startPrUpdateService(client) {
+  const config = getGithubConfig();
+  if (!isGithubPrUpdatesEnabled(config)) {
+    console.log('PR update service disabled. Fill GITHUB_REPO_OWNER, GITHUB_REPO_NAME, and PR_UPDATE_CHANNEL_ID to enable it.');
+    return;
+  }
+
+  runPrUpdateSync(client).catch(() => {});
+
+  prUpdateTimer = setInterval(() => {
+    runPrUpdateSync(client).catch(() => {});
+  }, config.pollIntervalMs);
+
+  if (typeof prUpdateTimer.unref === 'function') {
+    prUpdateTimer.unref();
+  }
+}
+
+module.exports = {
+  runPrUpdateSync,
+  startPrUpdateService
+};
