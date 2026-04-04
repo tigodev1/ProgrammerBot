@@ -494,7 +494,7 @@ async function syncPrUpdates(client, options = {}) {
 
   const hasBaseline = await hasTrackedPrBaseline(config.repoOwner, config.repoName);
   const seedOnly = options.seedOnly ?? !hasBaseline;
-  const prs = [...currentPrs].reverse();
+  const prs = options.latestOnly ? currentPrs.slice(0, 1) : [...currentPrs].reverse();
 
   for (const pr of prs) {
     const tracked = await getTrackedPrUpdate(config.repoOwner, config.repoName, pr.number);
@@ -542,7 +542,7 @@ async function syncIssueUpdates(client, options = {}) {
 
   const hasBaseline = await hasTrackedIssueBaseline(config.repoOwner, config.repoName);
   const seedOnly = options.seedOnly ?? !hasBaseline;
-  const issues = [...filteredIssues].reverse();
+  const issues = options.latestOnly ? filteredIssues.slice(0, 1) : [...filteredIssues].reverse();
 
   for (const issue of issues) {
     const tracked = await getTrackedIssueUpdate(config.repoOwner, config.repoName, issue.number);
@@ -586,7 +586,7 @@ async function syncCommitUpdates(client, options = {}) {
 
   const hasBaseline = await hasTrackedCommitBaseline(config.repoOwner, config.repoName);
   const seedOnly = options.seedOnly ?? !hasBaseline;
-  const commits = [...currentCommits].reverse();
+  const commits = options.latestOnly ? currentCommits.slice(0, 1) : [...currentCommits].reverse();
 
   for (const commit of commits) {
     const tracked = await getTrackedCommitUpdate(config.repoOwner, config.repoName, commit.sha);
@@ -621,15 +621,25 @@ async function syncCommitUpdates(client, options = {}) {
 }
 
 async function runPrUpdateSync(client, options = {}) {
+  const runPR = options.runPR !== false;
+  const runIssues = options.runIssues !== false;
+  const runCommits = options.runCommits !== false;
+
   if (isRunning) {
     return;
   }
 
   isRunning = true;
   try {
-    await syncPrUpdates(client, options);
-    await syncIssueUpdates(client, options);
-    await syncCommitUpdates(client, options);
+    if (runPR) {
+      await syncPrUpdates(client, options);
+    }
+    if (runIssues) {
+      await syncIssueUpdates(client, options);
+    }
+    if (runCommits) {
+      await syncCommitUpdates(client, options);
+    }
   } catch (error) {
     console.error('PR update sync failed:', error);
   } finally {

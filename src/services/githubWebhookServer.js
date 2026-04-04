@@ -38,19 +38,22 @@ function verifySignature(secret, rawBody, signature) {
 }
 
 function shouldTriggerSync(eventName) {
-  return [
-    'push',
-    'pull_request',
-    'issues',
-    'issue_comment',
-    'pull_request_review',
-    'pull_request_review_comment'
-  ].includes(eventName);
+  return ['push', 'pull_request', 'issues'].includes(eventName);
 }
 
 async function triggerSync(client, reason) {
   try {
-    await runPrUpdateSync(client, { seedOnly: false });
+    const mode = {
+      push: { runPR: false, runIssues: false, runCommits: true },
+      pull_request: { runPR: true, runIssues: false, runCommits: false },
+      issues: { runPR: false, runIssues: true, runCommits: false }
+    }[reason] || { runPR: true, runIssues: true, runCommits: true };
+
+    await runPrUpdateSync(client, {
+      seedOnly: false,
+      latestOnly: true,
+      ...mode
+    });
     console.log(`Webhook sync completed for event: ${reason}`);
   } catch (error) {
     console.error(`Webhook sync failed for event ${reason}:`, error);

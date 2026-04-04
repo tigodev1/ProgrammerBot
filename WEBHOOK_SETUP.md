@@ -43,9 +43,6 @@ Repository: `tigodev1/ProgrammerBot`
    - `Pushes`
    - `Pull requests`
    - `Issues`
-   - `Issue comments`
-   - `Pull request reviews`
-   - `Pull request review comments`
 7. Save webhook
 
 ## 4. Deploy/restart bot
