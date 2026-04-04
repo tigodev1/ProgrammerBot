@@ -6,6 +6,8 @@ Webhook test marker: this line confirms GitHub push events are flowing.
 
 This repository is the canonical source for live ProgrammerBot updates.
 
+README update marker: keeping webhook announcement tests easy to verify.
+
 ## Features
 
 - Global or guild-scoped slash command deployment
