@@ -20,6 +20,7 @@ const {
   searchKnowledge
 } = require('./knowledgeService');
 const { generatePollinationsReply } = require('./pollinationsService');
+const { parseRobloxStatsToolRequest, runRobloxStatsTool } = require('./robloxToolService');
 
 const MAX_MEMORY_MESSAGES = Number.parseInt(process.env.THREAD_MEMORY_MAX_MESSAGES || '28', 10) || 28;
 const MAX_DISCORD_MESSAGE_LENGTH = 1900;
@@ -153,6 +154,9 @@ function buildSystemPrompt(context = {}) {
     'If a screenshot implies an error, diagnose likely cause, provide fix steps, and request full script if confidence is low.',
     'When the user asks for a full project, include complete runnable scaffolding and do not omit critical files.',
     'When replying in long technical answers, prioritize the most useful code first, then extra explanation.',
+    'You can request a live Roblox game stats lookup when needed.',
+    'If and only if Roblox live stats are needed, respond with exactly one line and no extra text: TOOL: ROBLOX_STATS place_id=<id> or TOOL: ROBLOX_STATS universe_id=<id>.',
+    'After tool results are provided, summarize the numbers clearly and include practical next steps if relevant.',
     fullProjectMode
       ? 'The user requested a full project. Include a clear PROJECT STRUCTURE block first, then all FILE blocks needed for a complete runnable scaffold.'
       : 'If project-wide changes are requested, include enough files to make the result runnable.',
@@ -494,6 +498,60 @@ async function generateAssistantReply(messages, userContext) {
   }
 }
 
+async function generateAssistantReplyWithTools(messages, userContext) {
+  const first = await generateAssistantReply(messages, userContext);
+  const toolRequest = parseRobloxStatsToolRequest(first);
+  if (!toolRequest) {
+    return first;
+  }
+
+  try {
+    const toolResult = await runRobloxStatsTool(toolRequest);
+    const followupMessages = [
+      ...messages,
+      {
+        role: 'assistant',
+        content: `Tool call acknowledged: ${first}`
+      },
+      {
+        role: 'user',
+        content: `${toolResult.promptBlock}\n\nUse these live values to answer the user request clearly.`
+      }
+    ];
+    return await generateAssistantReply(followupMessages, userContext);
+  } catch (error) {
+    console.error('Roblox tool execution failed:', error);
+    return [
+      `I couldn't fetch Roblox live stats right now.`,
+      `Reason: ${String(error?.message || 'unknown error').slice(0, 220)}`,
+      'Try again in a moment, or send both place ID and universe ID so I can retry with less lookup overhead.'
+    ].join('\n');
+  }
+}
+
+async function enrichPromptWithDirectRobloxTool(userContent) {
+  const request = parseRobloxStatsToolRequest(userContent);
+  if (!request) {
+    return {
+      promptText: userContent,
+      toolData: null
+    };
+  }
+
+  try {
+    const toolResult = await runRobloxStatsTool(request);
+    return {
+      promptText: `${userContent}\n\n${toolResult.promptBlock}\n\nUse the live API values above in your answer.`,
+      toolData: toolResult.raw
+    };
+  } catch (error) {
+    return {
+      promptText: `${userContent}\n\nLive Roblox API lookup failed: ${String(error?.message || 'unknown error')}`,
+      toolData: null
+    };
+  }
+}
+
 async function recordUserMessage(message) {
   appendThreadLog({
     threadId: message.channel.id,
@@ -574,25 +632,26 @@ async function handleMentionThreadStart(message, client) {
 
     const attachmentContext = await collectAttachmentContext(message);
     const initialPrompt = stripBotMention(message, client.user.id) || 'Say hi and ask how you can help.';
+    const enrichedInitial = await enrichPromptWithDirectRobloxTool(initialPrompt);
     const userContext = buildUserContext(message, attachmentContext, {
       threadId: thread.id
     });
     const stopTyping = startTypingLoop(thread);
 
     try {
-      const response = await generateAssistantReply([
+      const response = await generateAssistantReplyWithTools([
         {
           role: 'system',
           content: buildSystemPrompt(userContext)
         },
         {
           role: 'user',
-          content: buildUserMessageParts(initialPrompt, attachmentContext)
+          content: buildUserMessageParts(enrichedInitial.promptText, attachmentContext)
         }
       ], userContext);
 
       const sessionMemory = trimMemory([
-        { role: 'user', content: initialPrompt },
+        { role: 'user', content: enrichedInitial.promptText },
         { role: 'assistant', content: response }
       ]);
 
@@ -609,7 +668,7 @@ async function handleMentionThreadStart(message, client) {
         threadId: thread.id,
         authorId: message.author.id,
         authorName: message.member?.displayName || message.author.username,
-        content: [initialPrompt, buildAttachmentTextBlock(attachmentContext.textAttachments)].filter(Boolean).join('\n\n'),
+        content: [enrichedInitial.promptText, buildAttachmentTextBlock(attachmentContext.textAttachments)].filter(Boolean).join('\n\n'),
         createdAt: message.createdTimestamp
       });
       appendThreadLog({
@@ -640,6 +699,7 @@ async function handleThreadConversationMessage(message) {
     }
 
     const userContent = String(message.content || '').trim();
+    const enrichedUserPrompt = await enrichPromptWithDirectRobloxTool(userContent || 'Analyze the attached files or screenshot.');
     const attachmentContext = await collectAttachmentContext(message);
     const hasContent = userContent || attachmentContext.imageAttachments.length > 0 || attachmentContext.textAttachments.length > 0;
     if (!hasContent) {
@@ -653,10 +713,10 @@ async function handleThreadConversationMessage(message) {
     const stopTyping = startTypingLoop(message.channel);
 
     try {
-      const response = await generateAssistantReply(
+      const response = await generateAssistantReplyWithTools(
         toPollinationsMessages(
           session.memory,
-          userContent || 'Analyze the attached files or screenshot.',
+          enrichedUserPrompt.promptText,
           userContext,
           attachmentContext
         ),
@@ -667,7 +727,7 @@ async function handleThreadConversationMessage(message) {
         ...session.memory,
         {
           role: 'user',
-          content: [userContent, buildAttachmentTextBlock(attachmentContext.textAttachments)].filter(Boolean).join('\n\n') || '[attachment-only message]'
+          content: [enrichedUserPrompt.promptText, buildAttachmentTextBlock(attachmentContext.textAttachments)].filter(Boolean).join('\n\n') || '[attachment-only message]'
         },
         { role: 'assistant', content: response }
       ]);

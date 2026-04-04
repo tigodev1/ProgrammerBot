@@ -8,7 +8,7 @@
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
     "deploy": "node scripts/deploy-commands.js",
-    "lint": "node --check src/index.js && node --check scripts/deploy-commands.js && node --check src/commands/pong.js && node --check src/services/threadAiService.js && node --check src/services/prUpdateService.js && node --check src/services/githubWebhookServer.js && node --check src/services/githubService.js"
+    "lint": "node --check src/index.js && node --check scripts/deploy-commands.js && node --check src/commands/pong.js && node --check src/services/threadAiService.js && node --check src/services/robloxToolService.js && node --check src/services/prUpdateService.js && node --check src/services/githubWebhookServer.js && node --check src/services/githubService.js"
   },
   "keywords": [
     "discord",
