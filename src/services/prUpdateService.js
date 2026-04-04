@@ -33,6 +33,7 @@ const { generatePollinationsImage, generatePollinationsReply } = require('./poll
 
 const GENERATED_DIR = path.join(__dirname, '..', '..', 'data', 'generated', 'pr-updates');
 const TEMPLATE_PATH = path.join(__dirname, '..', '..', 'Templates', 'ByteronHimself.png');
+const CANVAS_SIZE = 1024;
 
 let prUpdateTimer = null;
 let isRunning = false;
@@ -270,7 +271,7 @@ async function buildPrUpdateImage(pr, analysis) {
 
   const mascotBuffer = await fs.readFile(TEMPLATE_PATH);
   const mascotMetadata = await sharp(mascotBuffer).metadata();
-  const mascotWidth = Math.min(300, mascotMetadata.width || 300);
+  const mascotWidth = Math.min(430, Math.max(360, mascotMetadata.width || 360));
   const resizedMascot = await sharp(mascotBuffer)
     .resize({
       width: mascotWidth,
@@ -279,14 +280,38 @@ async function buildPrUpdateImage(pr, analysis) {
     .png()
     .toBuffer();
 
+  const mascotShadow = await sharp(resizedMascot)
+    .ensureAlpha()
+    .tint({ r: 20, g: 14, b: 32 })
+    .blur(7)
+    .modulate({ brightness: 0.55, saturation: 0 })
+    .png()
+    .toBuffer();
+
+  const mascotGlow = Buffer.from(
+    `<svg width="${CANVAS_SIZE}" height="${CANVAS_SIZE}" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <radialGradient id="g" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stop-color="rgba(255,220,165,0.33)"/>
+          <stop offset="70%" stop-color="rgba(255,220,165,0.08)"/>
+          <stop offset="100%" stop-color="rgba(255,220,165,0)"/>
+        </radialGradient>
+      </defs>
+      <ellipse cx="${CANVAS_SIZE - 220}" cy="${CANVAS_SIZE - 185}" rx="170" ry="125" fill="url(#g)"/>
+    </svg>`
+  );
+
+  const mascotLeft = CANVAS_SIZE - mascotWidth - 62;
+  const mascotTop = CANVAS_SIZE - Math.round(mascotWidth * 1.04);
+
   const finalBuffer = await sharp(backgroundBuffer)
-    .resize(1024, 1024, { fit: 'cover' })
+    .resize(CANVAS_SIZE, CANVAS_SIZE, { fit: 'cover' })
     .composite([
       {
         input: Buffer.from(
-          `<svg width="1024" height="1024" xmlns="http://www.w3.org/2000/svg">
-            <rect width="1024" height="1024" fill="none"/>
-            <rect x="0" y="0" width="1024" height="1024" fill="url(#shadow)"/>
+          `<svg width="${CANVAS_SIZE}" height="${CANVAS_SIZE}" xmlns="http://www.w3.org/2000/svg">
+            <rect width="${CANVAS_SIZE}" height="${CANVAS_SIZE}" fill="none"/>
+            <rect x="0" y="0" width="${CANVAS_SIZE}" height="${CANVAS_SIZE}" fill="url(#shadow)"/>
             <defs>
               <linearGradient id="shadow" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stop-color="rgba(17,11,24,0.05)"/>
@@ -298,9 +323,19 @@ async function buildPrUpdateImage(pr, analysis) {
         blend: 'multiply'
       },
       {
+        input: mascotGlow,
+        blend: 'screen'
+      },
+      {
+        input: mascotShadow,
+        top: mascotTop + 16,
+        left: mascotLeft + 18,
+        blend: 'multiply'
+      },
+      {
         input: resizedMascot,
-        top: 1024 - 340,
-        left: 1024 - mascotWidth - 70
+        top: mascotTop,
+        left: mascotLeft
       }
     ])
     .png()
