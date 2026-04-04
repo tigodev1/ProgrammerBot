@@ -32,7 +32,6 @@ const {
 const { generatePollinationsImage, generatePollinationsReply } = require('./pollinationsService');
 
 const GENERATED_DIR = path.join(__dirname, '..', '..', 'data', 'generated', 'pr-updates');
-const TEMPLATE_PATH = path.join(__dirname, '..', '..', 'Templates', 'ByteronHimself.png');
 const CANVAS_SIZE = 1024;
 
 let prUpdateTimer = null;
@@ -69,37 +68,43 @@ function pickSceneDirectives(analysis) {
       keywords: ['gpu', 'runpod', 'cuda', 'compute', 'inference', 'vram', 'infrastructure', 'infra'],
       scene: 'retro pixel datacenter with rack rows, glowing status panels, and cable runs',
       action: 'Byteron is installing a fresh GPU blade, checking live thermals, and updating a node map display',
-      props: 'server racks, GPU cards, node dashboard, uptime chart'
+      props: 'server racks, GPU cards, node dashboard, uptime chart',
+      accent: '#00ff88'
     },
     {
       keywords: ['api', 'latency', 'health', 'monitor', 'monitoring', 'status', 'metrics', 'dashboard'],
       scene: 'cozy control room with wall dashboards and alert monitors',
       action: 'Byteron is tuning alert thresholds and confirming all green service checks',
-      props: 'latency graph, status board, incident notes'
+      props: 'latency graph, status board, incident notes',
+      accent: '#00ff88'
     },
     {
       keywords: ['database', 'mysql', 'schema', 'migration', 'query', 'index'],
       scene: 'retro archive vault with terminal stations and database charts',
       action: 'Byteron is reorganizing tables and validating indexed query plans',
-      props: 'table diagrams, index cards, SQL terminal'
+      props: 'table diagrams, index cards, SQL terminal',
+      accent: '#ffb347'
     },
     {
       keywords: ['auth', 'token', 'security', 'permission', 'role', 'secret', 'key'],
       scene: 'pixel security ops room with lock panels and access matrix monitors',
       action: 'Byteron is rotating keys and validating permission gates',
-      props: 'access matrix, key vault, audit log feed'
+      props: 'access matrix, key vault, audit log feed',
+      accent: '#ffb347'
     },
     {
       keywords: ['webhook', 'event', 'github', 'push', 'commit', 'pr', 'issue'],
       scene: 'retro message relay room with webhook pipes and event lamps',
       action: 'Byteron is routing event packets from GitHub into delivery channels',
-      props: 'event queue, webhook console, delivery log ticker'
+      props: 'event queue, webhook console, delivery log ticker',
+      accent: '#00ff88'
     },
     {
       keywords: ['ui', 'frontend', 'css', 'layout', 'design', 'ux', 'page', 'html'],
       scene: 'cozy pixel design studio with wireframes and color boards',
       action: 'Byteron is arranging UI components and testing responsive breakpoints',
-      props: 'wireframe board, style guide swatches, preview monitor'
+      props: 'wireframe board, style guide swatches, preview monitor',
+      accent: '#c7a6ff'
     }
   ];
 
@@ -125,8 +130,32 @@ function pickSceneDirectives(analysis) {
   return {
     scene: 'cozy pixel dev workshop with varied props based on update context',
     action: 'Byteron is actively implementing and validating the latest update',
-    props: 'task board, terminal output, release notes'
+    props: 'task board, terminal output, release notes',
+    accent: '#00ff88'
   };
+}
+
+function pickBulletEmoji(text, fallback = '✨') {
+  const value = String(text || '').toLowerCase();
+  const rules = [
+    { emoji: '🖥️', keywords: ['gpu', 'server', 'infra', 'runpod', 'compute', 'node'] },
+    { emoji: '📊', keywords: ['monitor', 'metric', 'health', 'status', 'dashboard', 'latency'] },
+    { emoji: '🔐', keywords: ['auth', 'token', 'permission', 'key', 'secret', 'security'] },
+    { emoji: '🐛', keywords: ['bug', 'fix', 'error', 'crash', 'issue'] },
+    { emoji: '⚡', keywords: ['performance', 'fast', 'optimize', 'speed'] },
+    { emoji: '🧪', keywords: ['test', 'ci', 'workflow', 'validate'] },
+    { emoji: '🎨', keywords: ['ui', 'design', 'style', 'layout', 'theme'] },
+    { emoji: '📦', keywords: ['deploy', 'release', 'package', 'build'] },
+    { emoji: '🧩', keywords: ['feature', 'add', 'update', 'support', 'integration'] }
+  ];
+
+  for (const rule of rules) {
+    if (rule.keywords.some((keyword) => value.includes(keyword))) {
+      return rule.emoji;
+    }
+  }
+
+  return fallback;
 }
 
 function summarizeFiles(files) {
@@ -349,6 +378,7 @@ async function buildPrUpdateImage(pr, analysis) {
   let backgroundBuffer;
   const variantSeed = hashString(`${pr.number}:${analysis.headline}:${analysis.summary}`);
   const sceneDirectives = pickSceneDirectives(analysis);
+  const imageSeed = String(hashString(`${pr.number}:${analysis.headline}:${analysis.summary}:${analysis.imagePrompt}`));
   const sceneVariants = [
     'rainy neon alley coding kiosk',
     'cozy workshop bench with soldering tools',
@@ -359,40 +389,28 @@ async function buildPrUpdateImage(pr, analysis) {
   ];
   const sceneVariant = sceneVariants[variantSeed % sceneVariants.length];
   const imagePrompt = [
-    analysis.imagePrompt,
-    `Primary scene: ${sceneDirectives.scene}.`,
-    `Byteron action: ${sceneDirectives.action}.`,
-    `Required props: ${sceneDirectives.props}.`,
-    `Secondary variation: ${sceneVariant}.`,
-    'Keep Cozy Pixel 8-bit/16-bit style with warm lighting and clear storytelling.',
-    'Avoid repeating the same desk-only room unless explicitly required by the update context.',
-    'Same Byteron character design as reference, integrated naturally into the environment.'
+    `Cozy pixel art scene of ${sceneDirectives.scene}.`,
+    `Byteron mascot is ${sceneDirectives.action}.`,
+    `Tech element visible: ${sceneDirectives.props}.`,
+    `Accent color: ${sceneDirectives.accent} for key scene highlights.`,
+    `Update context: ${analysis.headline}. ${analysis.summary}.`,
+    `Additional variation: ${sceneVariant}.`,
+    '8-bit chunky sprites, Stardew Valley aesthetic, soft pastel gradients.',
+    'Late-night coding vibe, warm monitor glow, lo-fi atmosphere.',
+    'Deep charcoal #1a1a2e base tones, cream-tinted whites (#f5f5dc), no harsh white.',
+    'Byteron must be part of the scene composition (not sticker-like, not pasted overlay), visible around 15-20% of frame.',
+    'Include at least one terminal or IDE window in-scene.'
   ].join(' ');
 
   try {
     backgroundBuffer = await generatePollinationsImage(imagePrompt, {
       width: 1024,
-      height: 1024
+      height: 1024,
+      seed: imageSeed
     });
   } catch (error) {
     console.error(`Falling back to local PR art for PR #${pr.number}:`, error.message);
     backgroundBuffer = await createFallbackBackground(pr, analysis);
-  }
-
-  const seed = hashString(`${pr.number}:${analysis.headline}:${analysis.imagePrompt}`);
-  const mascotScale = 0.24 + ((seed % 4) * 0.03);
-  const mascotWidth = Math.max(240, Math.floor(CANVAS_SIZE * mascotScale));
-  const mascotX = Math.min(CANVAS_SIZE - mascotWidth - 40, 520 + (seed % 220));
-  const mascotY = Math.min(CANVAS_SIZE - mascotWidth - 24, 560 + ((seed >> 3) % 160));
-
-  let mascotBuffer = null;
-  try {
-    mascotBuffer = await sharp(TEMPLATE_PATH)
-      .resize(mascotWidth, mascotWidth, { fit: 'inside' })
-      .png()
-      .toBuffer();
-  } catch (error) {
-    console.error('Unable to load Byteron template:', error.message);
   }
 
   const composites = [
@@ -412,23 +430,6 @@ async function buildPrUpdateImage(pr, analysis) {
       blend: 'multiply'
     }
   ];
-
-  if (mascotBuffer) {
-    composites.push({
-      input: Buffer.from(
-        `<svg width="${CANVAS_SIZE}" height="${CANVAS_SIZE}" xmlns="http://www.w3.org/2000/svg">
-          <ellipse cx="${mascotX + Math.floor(mascotWidth * 0.5)}" cy="${mascotY + Math.floor(mascotWidth * 0.9)}" rx="${Math.floor(mascotWidth * 0.32)}" ry="${Math.floor(mascotWidth * 0.12)}" fill="rgba(0,0,0,0.22)" />
-        </svg>`
-      ),
-      blend: 'multiply'
-    });
-    composites.push({
-      input: mascotBuffer,
-      left: mascotX,
-      top: mascotY,
-      blend: 'over'
-    });
-  }
 
   const pixelBackground = await sharp(backgroundBuffer)
     .resize(512, 512, { fit: 'cover' })
@@ -477,12 +478,11 @@ async function buildCommitUpdateImage(commit, analysis) {
 function buildAnnouncementContent(pr, analysis, config) {
   const authorLogin = config.authorLogin || config.repoOwner;
   const authorName = config.authorName || authorLogin;
-  const emoji = ['✨', '🧩', '⚡'];
-  const bullets = analysis.bullets.map((item, index) => `- ${emoji[index % emoji.length]} ${item}`).join('\n');
+  const bullets = analysis.bullets.map((item) => `- ${pickBulletEmoji(item, '✨')} ${item}`).join('\n');
   const updatedAt = pr.updated_at ? new Date(pr.updated_at).toUTCString() : 'now';
 
   return [
-    `### 🚀 ${analysis.headline}`,
+    `# ${analysis.headline}`,
     bullets,
     `PR [#${pr.number}](${pr.html_url}) | By [${authorName}](https://github.com/${authorLogin}) | ${updatedAt}`
   ].filter(Boolean).join('\n\n');
@@ -491,12 +491,11 @@ function buildAnnouncementContent(pr, analysis, config) {
 function buildIssueAnnouncementContent(issue, analysis, config) {
   const authorLogin = config.authorLogin || config.repoOwner;
   const authorName = config.authorName || authorLogin;
-  const emoji = ['🛠️', '🔎', '💡'];
-  const bullets = analysis.bullets.map((item, index) => `- ${emoji[index % emoji.length]} ${item}`).join('\n');
+  const bullets = analysis.bullets.map((item) => `- ${pickBulletEmoji(item, '🛠️')} ${item}`).join('\n');
   const updatedAt = issue.updated_at ? new Date(issue.updated_at).toUTCString() : 'now';
 
   return [
-    `### 🛠️ ${analysis.headline}`,
+    `# ${analysis.headline}`,
     bullets,
     `Issue [#${issue.number}](${issue.html_url}) | By [${authorName}](https://github.com/${authorLogin}) | ${updatedAt}`
   ].filter(Boolean).join('\n\n');
@@ -505,12 +504,11 @@ function buildIssueAnnouncementContent(issue, analysis, config) {
 function buildCommitAnnouncementContent(commit, analysis, config) {
   const authorLogin = config.authorLogin || config.repoOwner;
   const authorName = config.authorName || authorLogin;
-  const emoji = ['✅', '🧠', '🚀'];
-  const bullets = analysis.bullets.map((item, index) => `- ${emoji[index % emoji.length]} ${item}`).join('\n');
+  const bullets = analysis.bullets.map((item) => `- ${pickBulletEmoji(item, '🧩')} ${item}`).join('\n');
   const committedAt = commit.commit?.author?.date ? new Date(commit.commit.author.date).toUTCString() : 'now';
 
   return [
-    `### ✅ ${analysis.headline}`,
+    `# ${analysis.headline}`,
     bullets,
     `Commit [\`${commit.sha.slice(0, 7)}\`](${commit.html_url}) | By [${authorName}](https://github.com/${authorLogin}) | 🌿 ${config.repoBranch} | ${committedAt}`
   ].filter(Boolean).join('\n\n');
