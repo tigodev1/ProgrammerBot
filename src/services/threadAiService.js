@@ -29,6 +29,45 @@ const MAX_USER_HISTORY_MESSAGES = Number.parseInt(process.env.THREAD_USER_HISTOR
 const TYPING_INTERVAL_MS = 8000;
 const threadQueues = new Map();
 
+function getBotIdentity() {
+  return {
+    botName: (process.env.BOT_PUBLIC_NAME || 'ProgrammerBot').trim() || 'ProgrammerBot',
+    creatorName: (process.env.BOT_CREATOR_NAME || process.env.PR_UPDATE_AUTHOR_NAME || 'tigo').trim() || 'tigo',
+    creatorProfileUrl: (process.env.BOT_CREATOR_PROFILE_URL || '').trim()
+  };
+}
+
+async function gatherGuildFacts(message) {
+  const guild = message.guild;
+  if (!guild) {
+    return {
+      guildId: '',
+      guildName: '',
+      ownerId: '',
+      ownerTag: '',
+      memberCount: 0,
+      botGuildCount: message.client?.guilds?.cache?.size || 0
+    };
+  }
+
+  let ownerTag = '';
+  try {
+    const owner = await guild.fetchOwner();
+    ownerTag = owner?.user?.tag || owner?.user?.username || '';
+  } catch {
+    ownerTag = '';
+  }
+
+  return {
+    guildId: guild.id,
+    guildName: guild.name || '',
+    ownerId: guild.ownerId || '',
+    ownerTag,
+    memberCount: Number(guild.memberCount || 0),
+    botGuildCount: message.client?.guilds?.cache?.size || 0
+  };
+}
+
 function detectConversationTone(text) {
   const value = String(text || '').toLowerCase();
   const technicalHits = [
@@ -124,6 +163,7 @@ function formatUserHistory(entries, displayName) {
 }
 
 function buildSystemPrompt(context = {}) {
+  const identity = context.identity || getBotIdentity();
   const displayName = context.displayName || context.username || 'friend';
   const knowledge = Array.isArray(context.knowledge) ? context.knowledge : [];
   const hasImages = context.imageCount > 0;
@@ -132,6 +172,7 @@ function buildSystemPrompt(context = {}) {
   const robloxScaffoldMode = Boolean(context.robloxScaffoldMode);
   const tone = context.tone || 'neutral';
   const intent = context.intent || 'general-help';
+  const guildFacts = context.guildFacts || {};
   const recentContext = formatRecentContext(context.recentThreadMessages);
   const userHistory = formatUserHistory(context.userHistory, displayName);
   const knowledgeBlock = knowledge.length > 0
@@ -139,7 +180,10 @@ function buildSystemPrompt(context = {}) {
     : 'Relevant saved notes: none';
 
   return [
-    'You are ProgrammerBot, an advanced Discord coding assistant focused on practical help, fast debugging, and clean implementations.',
+    `You are ${identity.botName}, an advanced Discord bot assistant focused on practical help, fast debugging, and clean implementations.`,
+    `You were created by ${identity.creatorName}${identity.creatorProfileUrl ? ` (${identity.creatorProfileUrl})` : ''}. Never claim to be Google, OpenAI, or any base model identity.`,
+    `When asked who made you, answer with "${identity.creatorName}" and stay in bot persona.`,
+    `Current Discord context: guild="${guildFacts.guildName || 'unknown'}" guild_id="${guildFacts.guildId || ''}" owner_id="${guildFacts.ownerId || ''}" owner_tag="${guildFacts.ownerTag || ''}" member_count="${guildFacts.memberCount || 0}" bot_total_guilds="${guildFacts.botGuildCount || 0}".`,
     `The current user is "${displayName}". Keep rapport friendly and natural, and match their tone style: ${tone}.`,
     `Detected request intent: ${intent}. Prioritize your structure and output around this intent.`,
     'Use a chill but competent vibe. You may use small, context-relevant emojis, but keep it professional and not spammy.',
@@ -366,7 +410,7 @@ function startTypingLoop(channel) {
   };
 }
 
-function buildUserContext(message, attachmentContext, options = {}) {
+async function buildUserContext(message, attachmentContext, options = {}) {
   const content = String(message.content || '');
   const threadId = String(options.threadId || message.channel?.id || '');
   const userId = String(message.author?.id || '');
@@ -377,7 +421,12 @@ function buildUserContext(message, attachmentContext, options = {}) {
     ? getUserHistoryInThread({ threadId, authorId: userId, limit: MAX_USER_HISTORY_MESSAGES })
     : [];
 
+  const identity = getBotIdentity();
+  const guildFacts = await gatherGuildFacts(message);
+
   return {
+    identity,
+    guildFacts,
     username: message.author.username,
     displayName: message.member?.displayName || message.author.globalName || message.author.username,
     tone: detectConversationTone(content),
@@ -497,6 +546,47 @@ async function generateAssistantReply(messages, userContext) {
       return buildFallbackReply(secondaryError, userContext);
     }
   }
+}
+
+function buildCreatorLine(identity) {
+  if (!identity.creatorProfileUrl) {
+    return `${identity.creatorName}.`;
+  }
+  return `${identity.creatorName} (${identity.creatorProfileUrl}).`;
+}
+
+function tryGenerateLocalFactReply(userContent, userContext) {
+  const text = String(userContent || '').toLowerCase();
+  if (!text) {
+    return '';
+  }
+
+  const identity = userContext.identity || getBotIdentity();
+  const guildFacts = userContext.guildFacts || {};
+
+  if (/\b(who made you|who created you|who built you|who owns you)\b/.test(text)) {
+    return `I’m ${identity.botName}. I was created by ${buildCreatorLine(identity)}`;
+  }
+
+  if (/\bwho owns this server\b|\bserver owner\b/.test(text)) {
+    if (guildFacts.ownerTag || guildFacts.ownerId) {
+      return `This server is owned by ${guildFacts.ownerTag || `user ID ${guildFacts.ownerId}`}.`;
+    }
+    return 'I can’t resolve the server owner right now.';
+  }
+
+  if (/\bhow many (servers|guilds) (are|r) you in\b|\bhow many servers you in\b/.test(text)) {
+    return `I’m currently in ${Number(guildFacts.botGuildCount || 0)} server(s).`;
+  }
+
+  if (/\bhow many (members|people|users) (are|r) (in this server|here)\b|\bmember count\b/.test(text)) {
+    if (Number(guildFacts.memberCount || 0) > 0) {
+      return `This server currently has about ${guildFacts.memberCount} member(s).`;
+    }
+    return 'I can’t read the member count right now.';
+  }
+
+  return '';
 }
 
 async function generateAssistantReplyWithTools(messages, userContext) {
@@ -634,13 +724,14 @@ async function handleMentionThreadStart(message, client) {
     const attachmentContext = await collectAttachmentContext(message);
     const initialPrompt = stripBotMention(message, client.user.id) || 'Say hi and ask how you can help.';
     const enrichedInitial = await enrichPromptWithDirectApiTool(initialPrompt);
-    const userContext = buildUserContext(message, attachmentContext, {
+    const userContext = await buildUserContext(message, attachmentContext, {
       threadId: thread.id
     });
     const stopTyping = startTypingLoop(thread);
 
     try {
-      const response = await generateAssistantReplyWithTools([
+      const localReply = tryGenerateLocalFactReply(initialPrompt, userContext);
+      const response = localReply || await generateAssistantReplyWithTools([
         {
           role: 'system',
           content: buildSystemPrompt(userContext)
@@ -708,13 +799,14 @@ async function handleThreadConversationMessage(message) {
     }
 
     await recordUserMessage(message);
-    const userContext = buildUserContext(message, attachmentContext, {
+    const userContext = await buildUserContext(message, attachmentContext, {
       threadId: message.channel.id
     });
     const stopTyping = startTypingLoop(message.channel);
 
     try {
-      const response = await generateAssistantReplyWithTools(
+      const localReply = tryGenerateLocalFactReply(userContent, userContext);
+      const response = localReply || await generateAssistantReplyWithTools(
         toPollinationsMessages(
           session.memory,
           enrichedUserPrompt.promptText,
