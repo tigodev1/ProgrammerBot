@@ -9,6 +9,7 @@ const {
   buildAttachmentTextBlock,
   collectAttachmentContext,
   createCodeAttachmentPayloads,
+  extractCodeBlocks,
   stripCodeBlocks
 } = require('./attachmentService');
 const { appendThreadLog, saveIssueNote, searchKnowledge } = require('./knowledgeService');
@@ -24,6 +25,8 @@ function buildSystemPrompt(context = {}) {
   const knowledge = Array.isArray(context.knowledge) ? context.knowledge : [];
   const hasImages = context.imageCount > 0;
   const hasTextFiles = context.textFileCount > 0;
+  const fullProjectMode = Boolean(context.fullProjectMode);
+  const robloxScaffoldMode = Boolean(context.robloxScaffoldMode);
   const knowledgeBlock = knowledge.length > 0
     ? `Relevant saved notes:\n${knowledge.map((item, index) => `Note ${index + 1}:\n${item.excerpt}`).join('\n\n')}`
     : 'Relevant saved notes: none';
@@ -32,9 +35,17 @@ function buildSystemPrompt(context = {}) {
     'You are ProgrammerBot, a fun, chill, sharp Discord assistant for coding and game-dev chats.',
     `Match the user tone naturally. If they are casual, be casual. If they are technical, be technical. Use the user name "${displayName}" sometimes when it feels natural.`,
     'A little personality is good. An occasional fitting emoji is fine, but do not overdo it.',
-    'Keep useful Discord formatting when helpful: bold, headings, bullet lists, and code fences.',
+    'Keep useful Discord formatting when helpful: headings, bullet lists, and code fences.',
     'When fixing code, prioritize the corrected code and concrete solution.',
     'If returning code, put it in fenced code blocks and include FILE: filename.ext on the line before each code block when you know or can infer the filename.',
+    'If returning multiple files, keep file paths clear and consistent.',
+    'Prefer compact, readable formatting over long paragraphs.',
+    fullProjectMode
+      ? 'The user requested a full project. Include a clear PROJECT STRUCTURE block first, then all FILE blocks needed for a complete runnable scaffold.'
+      : 'If project-wide changes are requested, include enough files to make the result runnable.',
+    robloxScaffoldMode
+      ? 'For Roblox full-project requests, include scripts that create required folders, remotes, and UI hierarchy (server/client setup) instead of only describing them.'
+      : 'For Roblox requests, provide practical scripts with exact paths.',
     'If the user asks for only the file, do not include code inline outside the file attachment.',
     'If the user shared a screenshot of an error, inspect it and explain the likely problem and best fix.',
     'If the screenshot is not enough to safely fix the bug, ask for the full script clearly.',
@@ -240,13 +251,16 @@ function startTypingLoop(channel) {
 }
 
 function buildUserContext(message, attachmentContext) {
+  const content = String(message.content || '');
   return {
     username: message.author.username,
     displayName: message.member?.displayName || message.author.globalName || message.author.username,
-    knowledge: searchKnowledge(`${message.content}\n${buildAttachmentTextBlock(attachmentContext.textAttachments)}`),
+    knowledge: searchKnowledge(`${content}\n${buildAttachmentTextBlock(attachmentContext.textAttachments)}`),
     imageCount: attachmentContext.imageAttachments.length,
     textFileCount: attachmentContext.textAttachments.length,
-    preferredFileName: attachmentContext.textAttachments.length === 1 ? attachmentContext.textAttachments[0].name : ''
+    preferredFileName: attachmentContext.textAttachments.length === 1 ? attachmentContext.textAttachments[0].name : '',
+    fullProjectMode: wantsProjectScaffold(content),
+    robloxScaffoldMode: wantsRobloxScaffold(content)
   };
 }
 
@@ -259,6 +273,64 @@ function wantsFileOnly(text) {
     value.includes('just the file') ||
     value.includes('send the file only')
   );
+}
+
+function wantsProjectScaffold(text) {
+  const value = String(text || '').toLowerCase();
+  return (
+    value.includes('full project') ||
+    value.includes('entire project') ||
+    value.includes('whole project') ||
+    value.includes('complete project') ||
+    value.includes('project structure') ||
+    value.includes('all files') ||
+    value.includes('folder structure')
+  );
+}
+
+function wantsRobloxScaffold(text) {
+  const value = String(text || '').toLowerCase();
+  return (
+    value.includes('roblox') &&
+    (
+      value.includes('remotes') ||
+      value.includes('folders') ||
+      value.includes('startergui') ||
+      value.includes('ui') ||
+      value.includes('instances') ||
+      value.includes('full project')
+    )
+  );
+}
+
+function buildProjectTree(paths) {
+  const root = {};
+  for (const rawPath of paths) {
+    const path = String(rawPath || '').trim().replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!path) {
+      continue;
+    }
+    const parts = path.split('/').filter(Boolean);
+    let cursor = root;
+    for (const part of parts) {
+      if (!cursor[part]) {
+        cursor[part] = {};
+      }
+      cursor = cursor[part];
+    }
+  }
+
+  const lines = [];
+  const walk = (node, prefix = '') => {
+    const keys = Object.keys(node).sort((a, b) => a.localeCompare(b));
+    keys.forEach((key, index) => {
+      const isLast = index === keys.length - 1;
+      lines.push(`${prefix}${isLast ? '└─' : '├─'} ${key}`);
+      walk(node[key], `${prefix}${isLast ? '   ' : '│  '}`);
+    });
+  };
+  walk(root);
+  return lines.length > 0 ? lines.join('\n') : 'No file paths found.';
 }
 
 async function recordUserMessage(message) {
@@ -294,20 +366,35 @@ async function sendCodeAttachmentsIfPresent(channel, content, preferredName = ''
 async function sendAssistantResponse(channel, response, options = {}) {
   const preferredName = options.preferredFileName || '';
   const fileOnly = Boolean(options.fileOnly);
-  const hadFiles = await sendCodeAttachmentsIfPresent(channel, response, preferredName);
+  const fullProjectMode = Boolean(options.fullProjectMode);
+  const codeBlocks = extractCodeBlocks(response);
+  const filePaths = codeBlocks
+    .map((block, index) => String(block.fileName || '').trim() || `${preferredName || `programmerbot-response-${index + 1}`}`)
+    .filter(Boolean);
+  const hadFiles = codeBlocks.length > 0;
   const plainText = stripCodeBlocks(response);
 
   if (fileOnly && hadFiles) {
+    await sendCodeAttachmentsIfPresent(channel, response, preferredName);
     return;
+  }
+
+  if (fullProjectMode && filePaths.length > 0) {
+    const structure = buildProjectTree(filePaths);
+    await sendChunkedReply(channel, `## Project Structure\n\`\`\`text\n${structure}\n\`\`\``, options.replyToMessage || null);
   }
 
   if (plainText) {
     await sendChunkedReply(channel, plainText, options.replyToMessage || null);
+  }
+
+  if (!hadFiles && !plainText) {
+    await sendChunkedReply(channel, response, options.replyToMessage || null);
     return;
   }
 
-  if (!hadFiles) {
-    await sendChunkedReply(channel, response, options.replyToMessage || null);
+  if (hadFiles) {
+    await sendCodeAttachmentsIfPresent(channel, response, preferredName);
   }
 }
 
@@ -372,7 +459,8 @@ async function handleMentionThreadStart(message, client) {
 
       await sendAssistantResponse(thread, response, {
         preferredFileName: userContext.preferredFileName,
-        fileOnly: wantsFileOnly(initialPrompt)
+        fileOnly: wantsFileOnly(initialPrompt),
+        fullProjectMode: wantsProjectScaffold(initialPrompt)
       });
       return thread;
     } finally {
@@ -430,7 +518,8 @@ async function handleThreadConversationMessage(message) {
       await sendAssistantResponse(message.channel, response, {
         replyToMessage: message,
         preferredFileName: userContext.preferredFileName,
-        fileOnly: wantsFileOnly(userContent)
+        fileOnly: wantsFileOnly(userContent),
+        fullProjectMode: wantsProjectScaffold(userContent)
       });
       return true;
     } finally {
