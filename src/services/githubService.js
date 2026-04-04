@@ -24,7 +24,7 @@ function getGithubConfig() {
     channelId,
     issueChannelId,
     commitChannelId,
-    pollIntervalMs: Number.isFinite(pollIntervalMs) ? Math.max(pollIntervalMs, 60000) : 300000,
+    pollIntervalMs: Number.isFinite(pollIntervalMs) ? Math.max(pollIntervalMs, 10000) : 300000,
     maxPrFetch: Number.isFinite(maxPrFetch) ? Math.min(Math.max(maxPrFetch, 1), 30) : 15
   };
 }
