@@ -32,7 +32,6 @@ const {
 const { generatePollinationsImage, generatePollinationsReply } = require('./pollinationsService');
 
 const GENERATED_DIR = path.join(__dirname, '..', '..', 'data', 'generated', 'pr-updates');
-const TEMPLATE_PATH = path.join(__dirname, '..', '..', 'Templates', 'ByteronHimself.png');
 const CANVAS_SIZE = 1024;
 
 let prUpdateTimer = null;
@@ -198,7 +197,7 @@ async function analyzePullRequest(pr, files, config) {
     '- summary max 280 chars.',
     '- bullets must be 2 or 3 concise bullet points.',
     '- imagePrompt must describe a Cozy Pixel 8-bit/16-bit retro scene specifically tied to the actual code changes.',
-    '- imagePrompt must include Byteron (small blue helper robot mascot) actively doing the update task, not standing idle.',
+    '- imagePrompt must include the robot mascot naturally in-scene, actively doing the update task, not standing idle.',
     '- imagePrompt must vary environment and camera framing based on the update context so images do not look repetitive.',
     '- imagePrompt must avoid reusing the same desk room scene unless the update explicitly requires it.',
     '- imagePrompt should mention warm colors, cozy lighting, software-dev vibes, and one concrete prop tied to changed files.',
@@ -247,7 +246,7 @@ async function analyzeIssue(issue, config) {
     '- summary max 280 chars.',
     '- bullets must be 2 or 3 concise bullet points.',
     '- imagePrompt must describe a Cozy Pixel 8-bit/16-bit retro scene specifically tied to the issue details.',
-    '- imagePrompt must include Byteron (small blue helper robot mascot) actively debugging or planning a fix.',
+    '- imagePrompt must include the robot mascot naturally in-scene, actively debugging or planning a fix.',
     '- imagePrompt must vary environment and camera framing so each issue update scene is distinct.',
     '- imagePrompt must avoid repeating the same static office setup.',
     '- imagePrompt should feel like debugging or feature-planning with warm colors, cozy lighting, and specific issue-related props.',
@@ -296,7 +295,7 @@ async function analyzeCommit(commit, config) {
     '- summary max 280 chars.',
     '- bullets must be 2 or 3 concise bullet points.',
     '- imagePrompt must describe a Cozy Pixel 8-bit/16-bit retro scene specifically tied to the commit message and changed files.',
-    '- imagePrompt must include Byteron (small blue helper robot mascot) actively shipping, fixing, or reviewing code.',
+    '- imagePrompt must include the robot mascot naturally in-scene, actively shipping, fixing, or reviewing code.',
     '- imagePrompt must vary environment and camera framing so consecutive commit updates are visually different.',
     '- imagePrompt must avoid defaulting to the same room and camera angle each time.',
     '- imagePrompt should feel like software shipping with warm colors, cozy lighting, and concrete props tied to commit content.',
@@ -391,7 +390,11 @@ async function buildPrUpdateImage(pr, analysis) {
   const sceneVariant = sceneVariants[variantSeed % sceneVariants.length];
   const imagePrompt = [
     `Cozy pixel art scene of ${sceneDirectives.scene}.`,
-    `Byteron mascot is ${sceneDirectives.action}.`,
+    `The main character is a cute, stylized robot mascot with a rounded white-and-blue body, small compact limbs, and a smooth glossy dark screen for a face.`,
+    `The face displays bright cyan pixel-style eyes with sparkly highlights and a small cheerful smile, with a small antenna-like top knob and circular ear-like side panels.`,
+    `Robot action: ${sceneDirectives.action}.`,
+    'The robot can be standing, walking, waving, or interacting with objects and should feel naturally integrated into the scene composition.',
+    'It should appear small-to-medium sized within the frame, sharing space with other elements, never oversized or dominating.',
     `Tech element visible: ${sceneDirectives.props}.`,
     `Accent color: ${sceneDirectives.accent} for key scene highlights.`,
     `Update context: ${analysis.headline}. ${analysis.summary}.`,
@@ -399,7 +402,8 @@ async function buildPrUpdateImage(pr, analysis) {
     '8-bit chunky sprites, Stardew Valley aesthetic, soft pastel gradients.',
     'Late-night coding vibe, warm monitor glow, lo-fi atmosphere.',
     'Deep charcoal #1a1a2e base tones, cream-tinted whites (#f5f5dc), no harsh white.',
-    'Byteron must be part of the scene composition (not sticker-like, not pasted overlay), visible around 15-20% of frame.',
+    'Strictly stylized pixel-art/cartoon look with subtle pixel-inspired facial details, never realistic.',
+    'No sticker overlay look. Character must be rendered as part of the scene art itself.',
     'Include at least one terminal or IDE window in-scene.'
   ].join(' ');
 
@@ -431,47 +435,6 @@ async function buildPrUpdateImage(pr, analysis) {
       blend: 'multiply'
     }
   ];
-
-  // Guaranteed mascot visibility: softly blend Byteron into the generated scene.
-  const mascotSeed = hashString(`${analysis.headline}:${analysis.summary}:${pr.number}`);
-  const mascotScale = 0.17 + ((mascotSeed % 4) * 0.01); // 17-20%
-  const mascotWidth = Math.max(170, Math.floor(CANVAS_SIZE * mascotScale));
-  const mascotX = Math.min(CANVAS_SIZE - mascotWidth - 38, 650 + (mascotSeed % 70));
-  const mascotY = Math.min(CANVAS_SIZE - mascotWidth - 30, 690 + ((mascotSeed >> 2) % 60));
-
-  let mascotBuffer = null;
-  try {
-    mascotBuffer = await sharp(TEMPLATE_PATH)
-      .resize(mascotWidth, mascotWidth, { fit: 'inside' })
-      .modulate({ brightness: 0.98, saturation: 0.96 })
-      .png()
-      .toBuffer();
-  } catch (error) {
-    console.error('Unable to load Byteron template:', error.message);
-  }
-
-  if (mascotBuffer) {
-    composites.push({
-      input: Buffer.from(
-        `<svg width="${CANVAS_SIZE}" height="${CANVAS_SIZE}" xmlns="http://www.w3.org/2000/svg">
-          <ellipse cx="${mascotX + Math.floor(mascotWidth * 0.5)}" cy="${mascotY + Math.floor(mascotWidth * 0.9)}" rx="${Math.floor(mascotWidth * 0.32)}" ry="${Math.floor(mascotWidth * 0.12)}" fill="rgba(0,0,0,0.18)" />
-        </svg>`
-      ),
-      blend: 'multiply'
-    });
-    composites.push({
-      input: mascotBuffer,
-      left: mascotX,
-      top: mascotY,
-      blend: 'soft-light'
-    });
-    composites.push({
-      input: mascotBuffer,
-      left: mascotX,
-      top: mascotY,
-      blend: 'over'
-    });
-  }
 
   const pixelBackground = await sharp(backgroundBuffer)
     .resize(512, 512, { fit: 'cover' })
