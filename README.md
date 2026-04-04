@@ -1,42 +1,56 @@
 # ProgrammerBot
 
-Production Discord bot built with `discord.js`, MySQL state, Pollinations AI replies, and GitHub update announcements.
+AI-first Discord bot framework for coding communities.
 
-## Core Features
+[![CI](https://github.com/tigodev1/ProgrammerBot/actions/workflows/ci.yml/badge.svg)](https://github.com/tigodev1/ProgrammerBot/actions/workflows/ci.yml)
+[![Node.js](https://img.shields.io/badge/Node.js-20%2B-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+[![Discord.js](https://img.shields.io/badge/discord.js-v14-5865F2?logo=discord&logoColor=white)](https://discord.js.org/)
 
-- Multi-server guild tracking and thread session memory in MySQL
-- Mention-to-thread workflow with AI replies inside tracked threads
-- Screenshot and script attachment context for code support
-- File-first code output (bot sends fixed scripts as attachments)
-- GitHub PR, issue, and commit announcements with generated pixel-art images
-- Optional webhook-triggered sync for near real-time update posts
-- PM2 + WebSSH control scripts for easy server operations
+ProgrammerBot combines `discord.js`, MySQL persistence, Pollinations AI, and GitHub automation into one production-ready bot that can scale across servers.
 
-## Requirements
+## Quick Links
+
+- [Cheat Sheet](./CHEATSHEET.md)
+- [Webhook Setup](./WEBHOOK_SETUP.md)
+- [Contributing](./CONTRIBUTING.md)
+- [Security Policy](./SECURITY.md)
+- [Changelog](./CHANGELOG.md)
+
+## What It Does
+
+- Opens support threads when users mention the bot
+- Keeps per-thread memory and contextual AI replies
+- Reads screenshots + attached scripts for debugging help
+- Sends code back as file attachments when needed
+- Announces GitHub PR/issue/commit updates in Discord
+- Generates themed pixel-art update images with Byteron
+- Supports webhook mode for near real-time GitHub announcements
+
+## Tech Stack
 
 - Node.js 20+
-- MySQL 8+ (or compatible)
-- PM2 on production host
-- Pollinations API key
+- discord.js v14
+- MySQL (`mysql2`)
+- Pollinations text + image APIs
+- Sharp image compositing
+- PM2 process management
+- PHP helper scripts for WebSSH operations
 
-## Quick Start
+## Setup (Local)
 
-1. Copy `.env.example` to `.env`.
-2. Fill required values (`DISCORD_TOKEN`, MySQL vars, Pollinations vars).
-3. Install and deploy commands:
+1. Copy `.env.example` to `.env`
+2. Fill required values
+3. Install + deploy commands
+4. Start runtime
 
 ```bash
 npm install
 npm run deploy
-```
-
-4. Start locally:
-
-```bash
 npm start
 ```
 
-## Production (WebSSH)
+## Setup (Webdock / WebSSH)
 
 ```bash
 php /var/www/html/ProgrammerBot/control/install.php
@@ -44,9 +58,9 @@ php /var/www/html/ProgrammerBot/control/start.php
 php /var/www/html/ProgrammerBot/control/status.php
 ```
 
-## Environment Variables
+## Core Environment Variables
 
-Required:
+Required runtime:
 
 - `DISCORD_TOKEN`
 - `DISCORD_CLIENT_ID`
@@ -59,7 +73,7 @@ Required:
 - `POLLINATIONS_TEXT_MODEL`
 - `POLLINATIONS_IMAGE_MODEL`
 
-GitHub updates:
+GitHub announcements:
 
 - `GITHUB_REPO_OWNER`
 - `GITHUB_REPO_NAME`
@@ -72,7 +86,7 @@ GitHub updates:
 - `PR_UPDATE_POLL_INTERVAL_MS`
 - `PR_UPDATE_MAX_PR_FETCH`
 
-Webhook mode (optional):
+Webhook mode:
 
 - `GITHUB_WEBHOOK_ENABLED`
 - `GITHUB_WEBHOOK_HOST`
@@ -80,29 +94,20 @@ Webhook mode (optional):
 - `GITHUB_WEBHOOK_PATH`
 - `GITHUB_WEBHOOK_SECRET`
 
-Notes:
+## Project Layout
 
-- Leave `DISCORD_GUILD_ID` empty for global slash command deploys.
-- Set `GITHUB_WEBHOOK_ENABLED=true` only after firewall and webhook config are ready.
-
-## Project Structure
-
-- `src/index.js` - runtime entry
+- `src/index.js` - Discord runtime entrypoint
 - `src/commands/` - slash commands
-- `src/services/databaseService.js` - DB schema and persistence
-- `src/services/threadAiService.js` - AI thread orchestration
-- `src/services/attachmentService.js` - attachment parsing and code extraction
-- `src/services/pollinationsService.js` - Pollinations text/image client
-- `src/services/githubService.js` - GitHub API access
-- `src/services/prUpdateService.js` - announcement content + image generation + sync logic
-- `src/services/githubWebhookServer.js` - webhook listener for instant sync
-- `control/` - PM2 and deploy helper scripts
+- `src/services/threadAiService.js` - thread AI workflow
+- `src/services/attachmentService.js` - image/text attachment context
+- `src/services/databaseService.js` - MySQL schema + persistence
+- `src/services/prUpdateService.js` - GitHub summary + image announcement pipeline
+- `src/services/githubWebhookServer.js` - webhook listener
+- `control/` - deployment / PM2 helper scripts
 
 ## Operations
 
-- Command cheat sheet: [CHEATSHEET.md](./CHEATSHEET.md)
-- Webhook setup: [WEBHOOK_SETUP.md](./WEBHOOK_SETUP.md)
-- Contribution guide: [CONTRIBUTING.md](./CONTRIBUTING.md)
+For day-to-day deployment and recovery commands, use [CHEATSHEET.md](./CHEATSHEET.md).
 
 ## License
 
