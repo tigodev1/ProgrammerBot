@@ -1,7 +1,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 
-const { AttachmentBuilder } = require('discord.js');
+const { AttachmentBuilder, MessageFlags } = require('discord.js');
 const sharp = require('sharp');
 
 const {
@@ -449,6 +449,7 @@ async function announcePullRequestUpdate(client, pr, config) {
 
   const sentMessage = await channel.send({
     content,
+    flags: MessageFlags.SuppressEmbeds,
     files: [new AttachmentBuilder(image.buffer, { name: image.filename })]
   });
 
@@ -480,6 +481,7 @@ async function announceIssueUpdate(client, issue, config) {
 
   const sentMessage = await channel.send({
     content,
+    flags: MessageFlags.SuppressEmbeds,
     files: [new AttachmentBuilder(image.buffer, { name: image.filename })]
   });
 
@@ -511,6 +513,7 @@ async function announceCommitUpdate(client, commit, config) {
 
   const sentMessage = await channel.send({
     content,
+    flags: MessageFlags.SuppressEmbeds,
     files: [new AttachmentBuilder(image.buffer, { name: image.filename })]
   });
 
