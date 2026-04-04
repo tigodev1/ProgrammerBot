@@ -1,0 +1,98 @@
+:root {
+  --bg: #070709;
+  --panel: #111317;
+  --border: #2b2f37;
+  --text: #f4f7ff;
+  --muted: #9ea8ba;
+  --brand: #58b7ff;
+  --danger: #ff6b6b;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: radial-gradient(circle at 10% 0%, #101726 0, #070709 55%);
+  color: var(--text);
+  font-family: "Space Grotesk", system-ui, sans-serif;
+  min-height: 100vh;
+}
+
+.wrap {
+  width: min(1180px, 94vw);
+  margin: 0 auto;
+  padding: 26px 0 62px;
+}
+
+.top {
+  display: flex;
+  gap: 16px;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+h1 { margin: 0; font-size: clamp(1.7rem, 4vw, 2.5rem); }
+.sub { margin: 8px 0 0; color: var(--muted); }
+
+.row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+
+.btn {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  border-radius: 10px;
+  padding: 8px 12px;
+  cursor: pointer;
+  text-decoration: none;
+}
+.btn:hover { border-color: var(--brand); }
+.btn.primary { background: rgba(88, 183, 255, 0.14); border-color: rgba(88, 183, 255, 0.5); }
+.btn.danger { color: #ffd5d5; border-color: rgba(255, 107, 107, 0.45); }
+
+.chips {
+  margin-top: 16px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.chip, .card {
+  background: rgba(17, 19, 23, 0.88);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.chip { padding: 12px; }
+.chip .label { color: var(--muted); font-size: .8rem; }
+.chip .value { margin-top: 6px; font-weight: 700; }
+
+.grid {
+  margin-top: 16px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+.card { padding: 14px; }
+.card h2, .card h3 { margin: 0 0 10px; }
+.muted { color: var(--muted); }
+
+table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #20242c; }
+th { color: var(--muted); font-weight: 600; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+pre {
+  margin: 0;
+  max-height: 300px;
+  overflow: auto;
+  background: #0b0d11;
+  border: 1px solid #242933;
+  border-radius: 8px;
+  padding: 10px;
+}
+
+@media (max-width: 980px) {
+  .chips { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .grid { grid-template-columns: 1fr; }
+}

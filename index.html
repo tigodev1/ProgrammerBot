@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ProgrammerBot Dashboard</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./assets/dashboard.css">
+</head>
+<body>
+  <main class="wrap">
+    <header class="top">
+      <div>
+        <h1>ProgrammerBot</h1>
+        <p id="subtitle" class="sub">Loading live dashboard...</p>
+      </div>
+      <div class="row">
+        <button id="refreshBtn" class="btn" type="button">Refresh</button>
+        <a id="inviteBtn" class="btn primary" href="#" target="_blank" rel="noopener noreferrer">Invite Bot</a>
+        <a class="btn" href="https://github.com/tigodev1/ProgrammerBot" target="_blank" rel="noopener noreferrer">Repository</a>
+        <a class="btn" href="../index.html">Back</a>
+      </div>
+    </header>
+
+    <section id="stats" class="chips"></section>
+
+    <section class="grid">
+      <article class="card">
+        <h2>Bot Summary</h2>
+        <p><img src="./Templates/ByteronHimself.png" alt="Byteron mascot" style="width:86px; height:auto; border-radius:12px; border:1px solid #2b2f37;"></p>
+        <p class="muted">
+          Multi-server coding assistant with thread memory, attachment-aware replies, and GitHub PR/issue/commit announcements.
+        </p>
+        <p id="dbSummary" class="muted"></p>
+        <div class="row">
+          <button id="purgeImagesBtn" class="btn danger" type="button">Delete Generated Images</button>
+          <button id="purgeKnowledgeBtn" class="btn danger" type="button">Delete Knowledge Logs</button>
+          <button id="clearAllBtn" class="btn danger" type="button">Delete ALL Data</button>
+        </div>
+      </article>
+
+      <article class="card">
+        <h2>Raw Data Snapshot</h2>
+        <pre id="rawJson">{}</pre>
+      </article>
+    </section>
+
+    <section class="grid">
+      <article class="card">
+        <h3>Tracked Guilds</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>Guild ID</th>
+              <th>Name</th>
+              <th>Status</th>
+              <th>Last Seen</th>
+              <th>Manage</th>
+            </tr>
+          </thead>
+          <tbody id="guildBody"></tbody>
+        </table>
+      </article>
+
+      <article class="card">
+        <h3>AI Threads</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>Thread ID</th>
+              <th>Guild ID</th>
+              <th>Status</th>
+              <th>Updated</th>
+              <th>Manage</th>
+            </tr>
+          </thead>
+          <tbody id="threadBody"></tbody>
+        </table>
+      </article>
+    </section>
+
+    <section class="card" style="margin-top: 14px;">
+      <h3>GitHub Update Records (PR / Issue / Commit)</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>Type</th>
+            <th>ID</th>
+            <th>Repo</th>
+            <th>Updated</th>
+            <th>Manage</th>
+          </tr>
+        </thead>
+        <tbody id="updatesBody"></tbody>
+      </table>
+    </section>
+  </main>
+
+  <script src="./assets/dashboard.js"></script>
+</body>
+</html>
