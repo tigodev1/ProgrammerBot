@@ -1,0 +1,27 @@
+{
+  "name": "programmer-bot",
+  "version": "1.0.0",
+  "description": "Standalone Discord bot for ProgrammerBot",
+  "main": "src/index.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "deploy": "node scripts/deploy-commands.js",
+    "lint": "node --check src/index.js && node --check scripts/deploy-commands.js && node --check src/commands/pong.js"
+  },
+  "keywords": [
+    "discord",
+    "discord.js",
+    "bot"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "discord.js": "^14.18.0",
+    "dotenv": "^16.4.7",
+    "mysql2": "^3.12.0"
+  }
+}
