@@ -40,7 +40,7 @@ ProgrammerBot combines `discord.js`, MySQL persistence, Pollinations AI, and Git
 - Keeps per-thread memory and contextual AI replies
 - Reads screenshots + attached scripts for debugging help
 - Sends code back as file attachments when needed
-- Executes live Roblox stats lookups (place ID/universe ID) inside thread replies
+- Executes live API requests during thread replies for real data validation/testing
 - Announces GitHub PR/issue/commit updates in Discord
 - Generates themed pixel-art update images with Byteron
 - Supports webhook mode for near real-time GitHub announcements
@@ -119,7 +119,9 @@ AI + memory tuning:
 - `THREAD_MEMORY_MAX_MESSAGES`
 - `THREAD_CONTEXT_MAX_MESSAGES`
 - `THREAD_USER_HISTORY_MAX_MESSAGES`
-- `ROBLOX_TOOL_TIMEOUT_MS`
+- `API_TOOL_TIMEOUT_MS`
+- `API_TOOL_MAX_RESPONSE_CHARS`
+- `API_TOOL_ALLOWED_HOSTS`
 
 ## Project Layout
 
