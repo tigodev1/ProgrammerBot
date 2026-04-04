@@ -17,7 +17,7 @@ AI-first Discord bot framework for coding communities.
 
 ProgrammerBot combines `discord.js`, MySQL persistence, Pollinations AI, and GitHub automation into one production-ready bot that can scale across servers.
 
-> Live docs check: this README line is a lightweight update marker for announcement testing.
+> Stable docs note: this section is kept concise for quick GitHub project-page scanning.
 
 ## Quick Links
 
